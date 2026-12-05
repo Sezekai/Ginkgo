@@ -5,6 +5,66 @@ on:
 permissions:
   contents: write
 jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: phone
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+      - name: Get packages
+        run: flutter pub get
+      - name: Check and test
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Signing key
+        env:
+          KEYSTORE: ${{ secrets.GINKGO_KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.GINKGO_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/ginkgo.jks"
+            echo "GINKGO_KEYSTORE=$RUNNER_TEMP/ginkgo.jks" >> "$GITHUB_ENV"
+            echo "GINKGO_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "Signing with the Ginkgo release key."
+          else
+            echo "::warning::No GINKGO_KEYSTORE secret, so this APK is signed with a throwaway key and won't install over other builds."
+          fi
+      - name: Build the APK
+        run: |
+          flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }} --dart-define=GINKGO_VERSION=1.0.${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk ../Ginkgo-android.apk
+          ls -la ../*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Ginkgo-android.apk
+          retention-days: 4
+
+  apk-release:
+    needs: [build, android]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+      - name: Add the phone app to the latest build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest Ginkgo-android.apk --clobber --repo "$GITHUB_REPOSITORY"
+
   build:
     runs-on: windows-latest
     steps:
