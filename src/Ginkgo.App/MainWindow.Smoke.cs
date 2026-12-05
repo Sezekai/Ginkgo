@@ -149,7 +149,12 @@ public partial class MainWindow
         bool wasOn = _settings.PhoneServerOn; int wasPort = _settings.PhonePort;
         try
         {
-            for (int i = 0; i < 120 && (_libModel is null || _libModel.Count == 0); i++) await Task.Delay(500);
+            // a new library is listed once its first scan is in (the view picks it up then)
+            for (int i = 0; i < 180 && (_libModel is null || _libModel.Count == 0); i++)
+            {
+                await Task.Delay(500);
+                if (i % 10 == 9 && _engine.Db is not null) await ReloadModel(true);
+            }
             if (_libModel is null || _libModel.Count == 0) { Fail("phone: the library never loaded"); return; }
             _settings.PhonePort = 47899;
             await _phone.StartAsync();
