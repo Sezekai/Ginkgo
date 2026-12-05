@@ -110,6 +110,7 @@ public partial class MainWindow : Window
         InitBrowse();
         InitVideo();
         InitFavourites();
+        InitPhone();
         InitLibraryTools();
         InitViews();
         InitSlideshow();
@@ -175,6 +176,7 @@ public partial class MainWindow : Window
         {
             _settings.BarHidden = _barManual;
             KeepHomeForNextTime();
+            try { Task.Run(() => _phone.StopAsync()).Wait(1500); } catch { }
             CleanGpuExit();
             StopGrid();
             _engine.Warmer.Vram = null;        // the process is ending: the card's memory goes with it
@@ -200,6 +202,7 @@ public partial class MainWindow : Window
         var m = await Task.Run(() => LibraryModel.Load(db, favRoot, favourites: false));
         var fm = await Task.Run(() => LibraryModel.Load(db, favRoot, favourites: true));
         _libModel = m; _favModel = fm;
+        Interlocked.Increment(ref _modelVersion);       // the phone reads the lists again
         _dupResult = ForModel(_dupResult, m);                      // the duplicate finder's groups, found again in the new list
         MigrateFolderRules(m);
         _fav.RequestSync();

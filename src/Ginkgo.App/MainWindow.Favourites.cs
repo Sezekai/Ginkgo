@@ -65,6 +65,7 @@ public partial class MainWindow
         string root = _settings.FavRoot;
         var m = await Task.Run(() => LibraryModel.Load(db, root, favourites: true));
         _favModel = m;
+        Interlocked.Increment(ref _modelVersion);
         if (InFavourites && !ViewerOpen) await BuildViewAsync(true);
     }
 

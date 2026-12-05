@@ -165,6 +165,13 @@ public sealed class AppSettings
     public bool SlideGifsToEnd { get; set; } = true;
 
     // Browse
+    // ---- the phone app ----
+    /// <summary>Let the Ginkgo phone app connect over the home WiFi (off until switched on).</summary>
+    public bool PhoneServerOn { get; set; }
+    public int PhonePort { get; set; } = PhoneServer.DefaultPort;
+    /// <summary>Phones that were paired: their name and a hash of their key (the key itself stays on the phone).</summary>
+    public List<PhoneDevice> PhoneDevices { get; set; } = new();
+
     public bool BrowseOwnOnly { get; set; }
     /// <summary>Folders shown as a grid of equal book-cover tiles (true) or in the picture layout (false).</summary>
     public bool BrowseCoverGrid { get; set; } = true;
@@ -252,4 +259,13 @@ public sealed class BrowsePrefs
     public bool FolderReverse { get; set; }
     public string FileSort { get; set; } = "Name";
     public bool FileReverse { get; set; }
+}
+
+/// <summary>A paired phone.</summary>
+public sealed class PhoneDevice
+{
+    public string Name { get; set; } = "";
+    public string TokenHash { get; set; } = "";
+    public long Added { get; set; }
+    public long LastSeen { get; set; }
 }

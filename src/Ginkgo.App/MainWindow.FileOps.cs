@@ -22,6 +22,15 @@ public partial class MainWindow
 
     /// <summary>A file to work on: where it is, its folder in the library ("" when outside it) and its content level.</summary>
     private sealed record OpFile(long Id, string Path, string Folder, ContentLevel Level, bool Video);
+    /// <summary>How a file command went: how many were done, the ones that couldn't be, and the line shown afterwards.</summary>
+    private sealed record OpOutcome(int Done, List<(string path, string why)> Failed, string Message)
+    {
+        public static OpOutcome Nothing(string why) => new(0, new(), why);
+    }
+    /// <summary>The command running now, for the phone: what it is doing, how many of how many, and since when.</summary>
+    private string _opVerb = "";
+    private int _opCount, _opDone;
+    private readonly Stopwatch _opWatch = new();
 
     private void InitFileOps()
     {
@@ -241,9 +250,11 @@ public partial class MainWindow
         Transfer(files.Select(f => (f, rule(f) is { } rel ? Abs(rel) : null)).Where(x => x.Item2 is not null).Select(x => (x.f, x.Item2!)).ToList(), copy: false);
 
     /// <summary>Moves or copies files into folders (made when missing), asking what to do about each name clash.</summary>
-    private async Task Transfer(List<(OpFile file, string destDir)> work, bool copy)
+    private async Task<OpOutcome> Transfer(List<(OpFile file, string destDir)> work, bool copy,
+        Func<OpFile, string, string, int, (Clash choice, bool forAll)?>? decide = null, bool quiet = false)
     {
-        if (_opRunning || work.Count == 0) return;
+        if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
+        if (work.Count == 0) return OpOutcome.Nothing("Nothing to do.");
         // what will happen to each file: where it goes, under what name, and what goes to the Recycle Bin first
         var steps = new List<(OpFile f, string dst, string? recycleFirst, bool recycleSource)>();
         var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -267,6 +278,14 @@ public partial class MainWindow
                 string free = FileDestinations.FreeName(name, x => File.Exists(Path.Combine(dir, x)) || planned.Contains(Path.Combine(dir, x)));
                 Clash c;
                 if (always is { } a) c = a;
+                else if (decide is not null)
+                {
+                    // the phone has already said what to do about each clash
+                    asked++;
+                    var d = decide(f, dst, free, clashes - asked);
+                    c = d?.choice ?? Clash.Skip;
+                    if (d?.forAll == true) always = c;
+                }
                 else
                 {
                     asked++;
@@ -285,7 +304,7 @@ public partial class MainWindow
             planned.Add(dst);
             steps.Add((f, dst, null, false));
         }
-        if (steps.Count == 0) { StatusText.Text = "Nothing to " + (copy ? "copy" : "move") + " (already there, or left where it was)."; return; }
+        if (steps.Count == 0) { StatusText.Text = "Nothing to " + (copy ? "copy" : "move") + " (already there, or left where it was)."; return OpOutcome.Nothing(StatusText.Text); }
 
         string verb = copy ? "Copying" : "Moving";
         ReleaseFiles(steps.Select(s => s.f.Path));
@@ -319,18 +338,20 @@ public partial class MainWindow
         });
         foreach (var id in gone) _picked.Remove(id);
         if (touched.Count > 0) FolderPickerWindow.Forget();
-        await AfterChange(touched.Concat(from).ToList(), $"{(copy ? "Copied" : "Moved")} {steps.Count - failed.Count:N0} file{(steps.Count - failed.Count == 1 ? "" : "s")}.", failed);
+        string msg = $"{(copy ? "Copied" : "Moved")} {steps.Count - failed.Count:N0} file{(steps.Count - failed.Count == 1 ? "" : "s")}.";
+        await AfterChange(touched.Concat(from).ToList(), msg, failed, quiet);
+        return new OpOutcome(steps.Count - failed.Count, failed, msg);
     }
 
     private static bool SameDir(string file, string dir) =>
         string.Equals(Path.GetFullPath(Path.GetDirectoryName(file)!).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
-    private async Task Rotate(List<OpFile> files, bool clockwise)
+    private async Task<OpOutcome> Rotate(List<OpFile> files, bool clockwise, bool quiet = false)
     {
-        if (_opRunning) return;
+        if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
         var turnable = files.Where(f => FileOps.CanRotate(f.Path)).ToList();
         var failed = files.Where(f => !FileOps.CanRotate(f.Path)).Select(f => (f.Path, $"Ginkgo can't turn {Path.GetExtension(f.Path)} files")).ToList();
-        if (turnable.Count == 0) { ShowFailures("Nothing was turned.", failed); return; }
+        if (turnable.Count == 0) { if (!quiet) ShowFailures("Nothing was turned.", failed); return new OpOutcome(0, failed, "Nothing was turned."); }
         ReleaseFiles(turnable.Select(f => f.Path));
         int turned = 0;
         await RunWithProgress("Turning", turnable.Count, (i, _) =>
@@ -338,18 +359,22 @@ public partial class MainWindow
             try { FileOps.Rotate(turnable[i].Path, clockwise); Interlocked.Increment(ref turned); }
             catch (Exception ex) { lock (failed) failed.Add((turnable[i].Path, ex.Message)); }
         });
-        await AfterChange(turnable.Select(f => f.Folder).ToList(), $"Turned {turned:N0} {(turned == 1 ? "picture" : "pictures")} {(clockwise ? "clockwise" : "anticlockwise")}.", failed);
+        string msg = $"Turned {turned:N0} {(turned == 1 ? "picture" : "pictures")} {(clockwise ? "clockwise" : "anticlockwise")}.";
+        await AfterChange(turnable.Select(f => f.Folder).ToList(), msg, failed, quiet);
+        return new OpOutcome(turned, failed, msg);
     }
 
     /// <summary>To the Recycle Bin. On a drive without one, nothing is deleted and the reason is shown.</summary>
-    private async Task Delete(List<OpFile> files)
+    private async Task<OpOutcome> Delete(List<OpFile> files, bool quiet = false)
     {
-        if (_opRunning || files.Count == 0) return;
+        if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
+        if (files.Count == 0) return OpOutcome.Nothing("Nothing to delete.");
         var blocked = files.Select(f => (f, why: FileOps.NoRecycleBin(f.Path))).Where(x => x.why is not null).ToList();
         if (blocked.Count > 0)
         {
-            ShowFailures("Nothing was deleted.", blocked.Select(b => (b.f.Path, b.why! + " — Ginkgo only deletes to the Recycle Bin")).ToList());
-            return;
+            var why = blocked.Select(b => (b.f.Path, b.why! + " — Ginkgo only deletes to the Recycle Bin")).ToList();
+            if (!quiet) ShowFailures("Nothing was deleted.", why);
+            return new OpOutcome(0, why, "Nothing was deleted.");
         }
         ReleaseFiles(files.Select(f => f.Path));
         var failed = new List<(string, string)>();
@@ -360,7 +385,9 @@ public partial class MainWindow
             if (bad.Count > 0) lock (failed) failed.Add((files[i].Path, bad[0].why)); else lock (gone) gone.Add(files[i].Id);
         });
         foreach (var id in gone) _picked.Remove(id);
-        await AfterChange(files.Select(f => f.Folder).ToList(), $"{gone.Count:N0} file{(gone.Count == 1 ? "" : "s")} in the Recycle Bin.", failed);
+        string msg = $"{gone.Count:N0} file{(gone.Count == 1 ? "" : "s")} in the Recycle Bin.";
+        await AfterChange(files.Select(f => f.Folder).ToList(), msg, failed, quiet);
+        return new OpOutcome(gone.Count, failed, msg);
     }
 
     /// <summary>The Delete key: the viewer's picture, else the selection, else the highlighted picture.</summary>
@@ -390,6 +417,7 @@ public partial class MainWindow
     private async Task RunWithProgress(string verb, int count, Action<int, Action> one)
     {
         _opRunning = true;
+        _opVerb = verb; _opCount = count; _opDone = 0; _opWatch.Restart();
         OpBar.Value = 0; OpBar.Visibility = Visibility.Visible; OpText.Visibility = Visibility.Visible;
         var sw = Stopwatch.StartNew();
         int done = 0;
@@ -408,7 +436,7 @@ public partial class MainWindow
         {
             await Task.Run(() =>
             {
-                for (int i = 0; i < count; i++) { one(i, () => { }); Interlocked.Increment(ref done); }
+                for (int i = 0; i < count; i++) { one(i, () => { }); Interlocked.Increment(ref done); Interlocked.Exchange(ref _opDone, done); }
             });
         }
         finally
@@ -416,7 +444,7 @@ public partial class MainWindow
             tick.Stop();
             Show();
             OpBar.Visibility = Visibility.Collapsed; OpText.Visibility = Visibility.Collapsed;
-            _opRunning = false;
+            _opRunning = false; _opWatch.Stop();
         }
     }
 
@@ -426,7 +454,7 @@ public partial class MainWindow
     /// After files changed: the folders involved are looked at again straight away, the view is laid out again where you were, the
     /// selection stays, and an open viewer stays on the same file (or the next one, when it went).
     /// </summary>
-    private async Task AfterChange(List<string> folders, string message, List<(string path, string why)> failed)
+    private async Task AfterChange(List<string> folders, string message, List<(string path, string why)> failed, bool quiet = false)
     {
         long viewId = ViewerOpen ? IdAt(_vIndex) : -1;
         var nextIds = new List<long>();
@@ -444,7 +472,7 @@ public partial class MainWindow
         }
         PicksChanged();
         StatusText.Text = message + (_picked.Count > 0 ? $"  ({_picked.Count:N0} still selected)" : "");
-        if (failed.Count > 0) ShowFailures(message, failed);
+        if (failed.Count > 0 && !quiet) ShowFailures(message, failed);
     }
 
     private void ShowFailures(string head, List<(string path, string why)> failed)

@@ -15,6 +15,7 @@ public partial class MainWindow
     public async Task SmokeShots()
     {
         FileOpsCheck();
+        await PhoneCheck();
         string dir = Environment.GetEnvironmentVariable("GINKGO_SHOTS") ?? "";
         if (dir.Length == 0) return;
         try
@@ -137,6 +138,86 @@ public partial class MainWindow
     }
 
     /// <summary>A check that must not fail: thrown outside the pictures' own error catch, so the build's start-up check fails.</summary>
+    /// <summary>
+    /// The phone connection, as the phone uses it: found, paired with the code (a wrong code refused, no key refused), a list, a
+    /// thumbnail, part of a file, a picture fitted to a size, a folder made, a copy, the same copy again meeting a name clash that is
+    /// kept as both, and the progress. A wrong answer fails the start-up check.
+    /// </summary>
+    private async Task PhoneCheck()
+    {
+        string made = "";
+        bool wasOn = _settings.PhoneServerOn; int wasPort = _settings.PhonePort;
+        try
+        {
+            for (int i = 0; i < 120 && (_libModel is null || _libModel.Count == 0); i++) await Task.Delay(500);
+            if (_libModel is null || _libModel.Count == 0) { Fail("phone: the library never loaded"); return; }
+            _settings.PhonePort = 47899;
+            await _phone.StartAsync();
+            if (!_phone.Running) { Fail("phone: the server didn't start: " + _phone.Error); return; }
+            string code = _phone.StartPairing();
+            using var anon = new System.Net.Http.HttpClient { BaseAddress = new Uri("http://127.0.0.1:47899"), Timeout = TimeSpan.FromSeconds(30) };
+            var hello = await System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<System.Text.Json.JsonElement>(anon, "/api/hello");
+            if (hello.GetProperty("app").GetString() != "ginkgo") { Fail("phone: hello didn't say ginkgo"); return; }
+            var wrong = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(anon, "/api/pair", new { code = code == "000000" ? "111111" : "000000", device = "Check" });
+            if ((int)wrong.StatusCode != 403) { Fail($"phone: a wrong code gave {(int)wrong.StatusCode}"); return; }
+            var noKey = await anon.GetAsync("/api/list");
+            if ((int)noKey.StatusCode != 401) { Fail($"phone: a request without a key gave {(int)noKey.StatusCode}"); return; }
+            var pr = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(anon, "/api/pair", new { code, device = "Start-up check" });
+            if (!pr.IsSuccessStatusCode) { Fail($"phone: pairing gave {(int)pr.StatusCode}"); return; }
+            string token = (await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<System.Text.Json.JsonElement>(pr.Content)).GetProperty("token").GetString()!;
+            using var http = new System.Net.Http.HttpClient { BaseAddress = new Uri("http://127.0.0.1:47899"), Timeout = TimeSpan.FromSeconds(60) };
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            async Task<System.Text.Json.JsonElement> Get(string u) => await System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<System.Text.Json.JsonElement>(http, u);
+            async Task<System.Text.Json.JsonElement> Post(string u, object body)
+            {
+                var r = await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(http, u, body);
+                var j = await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<System.Text.Json.JsonElement>(r.Content);
+                if (!r.IsSuccessStatusCode) throw new InvalidOperationException($"{u} gave {(int)r.StatusCode}: {j}");
+                return j;
+            }
+            var home = await Get("/api/list?section=home&levels=gnv&types=igv");
+            if (home.GetProperty("total").GetInt32() == 0) { Fail("phone: Home was empty"); return; }
+            var browse = await Get("/api/list?section=browse");
+            if (browse.GetProperty("tiles").GetArrayLength() == 0) { Fail("phone: Browse had no folders"); return; }
+            var first = home.GetProperty("items")[0];
+            long id = first.GetProperty("id").GetInt64();
+            string name = first.GetProperty("n").GetString()!;
+            var thumb = await http.GetByteArrayAsync($"/api/thumb/{id}?t=f");
+            if (thumb.Length < 12 || thumb[0] != (byte)'R' || thumb[8] != (byte)'W') { Fail("phone: the thumbnail wasn't a WebP picture"); return; }
+            var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"/api/file/{id}");
+            req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 99);
+            var part = await http.SendAsync(req);
+            var partBytes = await part.Content.ReadAsByteArrayAsync();
+            if ((int)part.StatusCode != 206 || partBytes.Length != 100) { Fail($"phone: part of a file gave {(int)part.StatusCode} with {partBytes.Length} bytes"); return; }
+            var pic = await http.GetByteArrayAsync($"/api/pic/{id}?max=256");
+            if (pic.Length < 4) { Fail("phone: the fitted picture was empty"); return; }
+            var opts = await Post("/api/options", new { ids = new[] { id } });
+            if (opts.GetProperty("count").GetInt32() != 1) { Fail("phone: the file commands didn't find the file"); return; }
+            var mk = await Post("/api/mkdir", new { parent = "", name = "phone check" });
+            made = mk.GetProperty("folder").GetString()!;
+            var c1 = await Post("/api/check", new { op = "copy", ids = new[] { id }, folder = made });
+            if (c1.GetProperty("clashes").GetArrayLength() != 0) { Fail("phone: a clash in an empty folder"); return; }
+            var r1 = await Post("/api/op", new { op = "copy", ids = new[] { id }, folder = made });
+            if (r1.GetProperty("done").GetInt32() != 1) { Fail("phone: the copy wasn't done: " + r1); return; }
+            var c2 = await Post("/api/check", new { op = "copy", ids = new[] { id }, folder = made });
+            if (c2.GetProperty("clashes").GetArrayLength() != 1) { Fail("phone: the second copy didn't meet a name clash"); return; }
+            string free = c2.GetProperty("clashes")[0].GetProperty("free").GetString()!;
+            var r2 = await Post("/api/op", new { op = "copy", ids = new[] { id }, folder = made, decisions = new Dictionary<string, string> { [id.ToString()] = "both" } });
+            if (r2.GetProperty("done").GetInt32() != 1 || !File.Exists(Path.Combine(_settings.LibraryRoot, made, free))) { Fail($"phone: keep both didn't make {free}: {r2}"); return; }
+            if (!File.Exists(Path.Combine(_settings.LibraryRoot, made, name))) { Fail("phone: the first copy isn't there"); return; }
+            var st = await Get("/api/status");
+            if (st.GetProperty("busy").GetBoolean()) { Fail("phone: still busy after the copies"); return; }
+        }
+        catch (Exception ex) { Fail("phone: " + ex.Message); }
+        finally
+        {
+            lock (_settings.PhoneDevices) _settings.PhoneDevices.RemoveAll(d => d.Name == "Start-up check");
+            await _phone.StopAsync();
+            _settings.PhoneServerOn = wasOn; _settings.PhonePort = wasPort;
+            if (made.Length > 0) try { Directory.Delete(Path.Combine(_settings.LibraryRoot, made), true); } catch { }
+        }
+    }
+
     private void Fail(string what) => Dispatcher.BeginInvoke(new Action(() => throw new InvalidOperationException("Start-up check: " + what)));
 
     private static void Shot(FrameworkElement el, string path)

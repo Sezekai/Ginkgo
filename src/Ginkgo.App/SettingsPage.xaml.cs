@@ -29,6 +29,7 @@ public partial class SettingsPage : UserControl
         BuildGpu();
         BuildSets();
         BuildView();
+        BuildPhone();
         BuildResets();
         Reg(CacheBox, nameof(AppSettings.CacheProfile));
         Reg(LookBox, nameof(AppSettings.LookAheadWindows));
@@ -473,6 +474,10 @@ public partial class SettingsPage : UserControl
             case CheckBox cb:
                 cb.IsChecked = def is true;
                 cb.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, cb));
+                break;
+            case TextBox tb:
+                tb.Text = def?.ToString() ?? "";
+                tb.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, tb));
                 break;
             case ComboBox co:
                 var match = co.Items.OfType<ComboBoxItem>().FirstOrDefault(it => it.Tag is not null && it.Tag.ToString() == def?.ToString());

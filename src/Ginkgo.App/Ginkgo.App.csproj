@@ -25,6 +25,10 @@
     <Resource Include="Assets\Fonts\**\*.ttf" />
   </ItemGroup>
   <ItemGroup>
+    <!-- the phone app's connection: a small web server on the home network -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Ginkgo.Core\Ginkgo.Core.csproj" />
     <ProjectReference Include="..\Ginkgo.Data\Ginkgo.Data.csproj" />
   </ItemGroup>
