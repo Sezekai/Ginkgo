@@ -206,6 +206,7 @@ public partial class MainWindow : Window
         var m = await Task.Run(() => LibraryModel.Load(db, favRoot, favourites: false));
         var fm = await Task.Run(() => LibraryModel.Load(db, favRoot, favourites: true));
         _libModel = m; _favModel = fm;
+        _vanishing.Clear();                             // read from the index: files that went are no longer in it
         Interlocked.Increment(ref _modelVersion);       // the phone reads the lists again
         UiWatch.Note($"library read: {m.Count:N0} files, {fm.Count:N0} favourites, {sw.Elapsed.TotalSeconds:F1} s");
         using (UiWatch.Step("library read: duplicates, rules, favourites"))
@@ -644,9 +645,9 @@ public partial class MainWindow : Window
         long now = Stopwatch.GetTimestamp();
         _fps = _frames / ((now - _lastTick) / (double)Stopwatch.Frequency); _frames = 0; _lastTick = now;
         if (_syncPending) SyncBar();
-        if (_engine.Warmer.Vram is { Alive: false }) ApplyVramTier();
+        if (_engine.Warmer.Vram is { Alive: false }) using (UiWatch.Step("timer: graphics card memory")) ApplyVramTier();
         // the governor goes by frames that came late because of Ginkgo's own work (not Windows' copy to the other chip), and the card's time
-        _player?.Tick(_slowOurs - _slowAtLastTick, View.Gpu?.GpuMs ?? 0);
+        using (UiWatch.Step("timer: GIF player")) _player?.Tick(_slowOurs - _slowAtLastTick, View.Gpu?.GpuMs ?? 0);
         _slowAtLastTick = _diag ? 0 : _slowOurs;
         if (_engine.GifMaker is { } gm && gm.Stats.Running && _model is not null)
         {
@@ -668,7 +669,7 @@ public partial class MainWindow : Window
         double tilePx = View.TileTarget * VisualTreeHelper.GetDpi(View).PixelsPerDip;
         _engine.Warmer.Preferred = tilePx <= 120 ? 0 : tilePx <= 200 ? 1 : 2;
         TickFavourites();
-        TickDetails();
+        using (UiWatch.Step("timer: details")) TickDetails();
         if (View.HoverIndex < 0 && Stopwatch.GetTimestamp() > _favMessageUntil) StatusText.Text = StatusLine();
         if (_diag)
         {
@@ -699,9 +700,9 @@ public partial class MainWindow : Window
         IdBar.Visibility = ids ? Visibility.Visible : Visibility.Collapsed;
         if (ids) IdBar.Value = _engine.IdsDone / (double)_engine.IdsTotal;
         UpdateChangeIndicator();
-        UpdateBanner();
+        using (UiWatch.Step("timer: banner")) UpdateBanner();
         if (ViewerRoot.Visibility == Visibility.Visible) Interlocked.Exchange(ref _engine.Pipe.LastUiActivity, Stopwatch.GetTimestamp());
-        IdleCleanup();
+        using (UiWatch.Step("timer: memory clean-up")) IdleCleanup();
     }
 
     /// <summary>Picture memory freed by the app only goes back to Windows when .NET cleans up, so do that when scrolling has stopped.</summary>
@@ -710,12 +711,12 @@ public partial class MainWindow : Window
         long now = Stopwatch.GetTimestamp();
         double idle = (now - Volatile.Read(ref _engine.Pipe.LastUiActivity)) / (double)Stopwatch.Frequency;
         double since = (now - _lastGc) / (double)Stopwatch.Frequency;
-        if (idle > 2.0 && since > 10 && Process.GetCurrentProcess().WorkingSet64 > 600L * 1024 * 1024)
+        // memory handed back when Ginkgo has been left alone for a while: a background clean-up that doesn't stop the window
+        // (it used to be a full stop-everything clean-up every 10 seconds, which froze the window for a moment each time)
+        if (idle > 30 && since > 300 && Process.GetCurrentProcess().WorkingSet64 > 600L * 1024 * 1024)
         {
             _lastGc = now;
-            GC.Collect(2, GCCollectionMode.Forced, true, true);
-            GC.WaitForPendingFinalizers();
-            GC.Collect(2, GCCollectionMode.Forced, true, true);
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: false);
         }
     }
 
@@ -1429,6 +1430,15 @@ public partial class MainWindow : Window
     private void ShowIndex(int index, bool remember)
     {
         index = Math.Clamp(index, _firstFile, _paths.Length - 1);
+        if (View.IsHidden(index))
+        {
+            // a file that was deleted or moved out of this list: the next one the same way, else the other way
+            int dir = index < _vIndex ? -1 : 1, found = -1;
+            for (int i = index; i >= _firstFile && i < _paths.Length && found < 0; i += dir) if (!View.IsHidden(i)) found = i;
+            for (int i = index; i >= _firstFile && i < _paths.Length && found < 0; i -= dir) if (!View.IsHidden(i)) found = i;
+            if (found < 0) { CloseViewer(fromUser: false); return; }
+            index = found;
+        }
         // (pictures you step through aren't remembered: Back closes the viewer)
         if (index != _viewerFirstIndex) _viewerLeftFirst = true;      // other videos start from the beginning from now on
         _vIndex = index;

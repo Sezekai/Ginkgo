@@ -337,6 +337,40 @@ public sealed class MasonryView : FrameworkElement
         finally { InRelayout = false; }
     }
 
+    /// <summary>Is this tile left out (taking no space)?</summary>
+    public bool IsHidden(int i) => i >= 0 && i < _items.Length && _items[i].Hidden;
+
+    /// <summary>
+    /// Leaves tiles out (or puts them back) without building the list again: the others close up around them, and the tile at the
+    /// top of the screen stays where it is. False when it can't be done in place (a tile that starts a set): build the list again.
+    /// </summary>
+    public bool SetHidden(IEnumerable<int> indices, bool hidden)
+    {
+        var list = indices.Where(i => i >= 0 && i < _items.Length && _items[i].Hidden != hidden).ToHashSet();
+        if (list.Count == 0) return true;
+        if (list.Any(i => _items[i].Block > 1)) return false;
+        // the anchor: the first tile on screen that stays
+        int anchor = -1; double from = 0;
+        if (_layout is { } l)
+        {
+            foreach (int i in _visible.OrderBy(i => l.Y[i]))
+                if (i < _items.Length && !_items[i].Hidden && !list.Contains(i)) { anchor = i; from = l.Y[i] - _offset; break; }
+        }
+        foreach (int i in list) _items[i] = _items[i] with { Hidden = hidden };
+        InRelayout = true;
+        try
+        {
+            RelayoutCore();
+            if (anchor >= 0 && _layout is { } nl && anchor < nl.Count) _offset = Math.Clamp(nl.Y[anchor] - from, 0, MaxOffset);
+            else _offset = Math.Clamp(_offset, 0, MaxOffset);
+            _target = _offset;
+        }
+        finally { InRelayout = false; }
+        if (_hoverIndex >= 0 && IsHidden(_hoverIndex)) _hoverIndex = -1;
+        InvalidateVisual(); ScrollChanged?.Invoke();
+        return true;
+    }
+
     /// <summary>Scroll by a distance (eased).</summary>
     public void ScrollBy(double dy) { _target = Math.Clamp(_target + dy, 0, MaxOffset); StartAnimating(); }
 

@@ -325,6 +325,8 @@ public partial class MainWindow
         var gone = new List<long>();
         var touched = new List<string>();      // library folders to look at again: destinations first, then where files came from
         var from = new List<string>();
+        var patch = new List<(long id, string? newPath)>();   // what changed, for the list on screen
+        var byPath = Ids().byPath;
         await RunWithProgress(verb, steps.Count, (i, tick) =>
         {
             var (f, dst, recycleFirst, recycleSource) = steps[i];
@@ -333,7 +335,7 @@ public partial class MainWindow
                 if (recycleSource)
                 {
                     var (_, bad) = FileOps.Recycle(new[] { f.Path });
-                    if (bad.Count > 0) failed.Add((f.Path, bad[0].why)); else lock (gone) gone.Add(f.Id);
+                    if (bad.Count > 0) failed.Add((f.Path, bad[0].why)); else { lock (gone) gone.Add(f.Id); lock (patch) patch.Add((f.Id, null)); }
                     if (Inside(f.Path) is { } s0) lock (from) from.Add(s0);
                     return;
                 }
@@ -341,8 +343,10 @@ public partial class MainWindow
                 {
                     var (_, bad) = FileOps.Recycle(new[] { recycleFirst });
                     if (bad.Count > 0) { failed.Add((f.Path, $"the file already at {recycleFirst} couldn't go to the Recycle Bin ({bad[0].why})")); return; }
+                    if (byPath.TryGetValue(recycleFirst, out long replaced)) lock (patch) patch.Add((replaced, null));
                 }
                 FileOps.Transfer(f.Path, dst, copy);
+                if (!copy) lock (patch) patch.Add((f.Id, Inside(dst) is not null ? dst : null));
                 if (Inside(dst) is { } d) lock (touched) touched.Add(d);
                 else if (!copy) lock (gone) gone.Add(f.Id);               // moved out of the library
                 if (!copy && Inside(f.Path) is { } s) lock (from) from.Add(s);
@@ -352,7 +356,7 @@ public partial class MainWindow
         foreach (var id in gone) _picked.Remove(id);
         if (touched.Count > 0) FolderPickerWindow.Forget();
         string msg = $"{(copy ? "Copied" : "Moved")} {steps.Count - failed.Count:N0} file{(steps.Count - failed.Count == 1 ? "" : "s")}.";
-        await AfterChange(touched.Concat(from).ToList(), msg, failed, quiet);
+        await AfterChange(touched.Concat(from).ToList(), msg, failed, quiet, patch, newFiles: copy);
         return new OpOutcome(steps.Count - failed.Count, failed, msg);
     }
 
@@ -401,9 +405,11 @@ public partial class MainWindow
             if (bad.Count > 0) lock (failed) failed.Add((files[i].Path, bad[0].why)); else lock (gone) gone.Add(files[i].Id);
         });
         foreach (var id in gone) _picked.Remove(id);
-        _vanishing.Clear();                 // the library is read again next: what went is gone, what Windows refused comes back
+        // what Windows refused comes back where it was
+        var stayed = files.Select(f => f.Id).Where(id => !gone.Contains(id)).ToHashSet();
+        if (stayed.Count > 0) { foreach (var id in stayed) _vanishing.Remove(id); HideShown(stayed, false); }
         string msg = $"{gone.Count:N0} file{(gone.Count == 1 ? "" : "s")} in the Recycle Bin.";
-        await AfterChange(files.Select(f => f.Folder).ToList(), msg, failed, quiet);
+        await AfterChange(files.Select(f => f.Folder).ToList(), msg, failed, quiet, gone.Select(id => (id, (string?)null)).ToList());
         return new OpOutcome(gone.Count, failed, msg);
     }
 
@@ -413,19 +419,59 @@ public partial class MainWindow
     /// </summary>
     private void Vanish(HashSet<long> ids)
     {
+        foreach (var id in ids) _vanishing.Add(id);
+        HideShown(ids, true);
+        if (ViewerOpen && View.IsHidden(_vIndex)) ShowIndex(_vIndex, remember: false);
+    }
+
+    /// <summary>The tiles of these files, left out of the grid (or put back) where they are; the list is built again only if that can't be done.</summary>
+    private void HideShown(HashSet<long> ids, bool hidden)
+    {
+        var at = new List<int>();
+        for (int k = _firstFile; k < _order.Length; k++) { long x = IdAt(k); if (x >= 0 && ids.Contains(x)) at.Add(k); }
+        if (at.Count == 0) return;
+        if (!View.SetHidden(at, hidden) && !ViewerOpen) BuildView(true);
+    }
+
+    /// <summary>
+    /// After a move or a delete made here: the list is changed where it stands instead of being read again, so the order and your
+    /// place stay exactly as they were. Moved files keep their tile (with their new place); files that left (deleted, moved out of the
+    /// library, out of the folder open in Browse, or to a rating that is switched off) close up. The index is brought up to date in
+    /// the background; the next full read (Update view, or changing the switches) shows everything as it is on the drive.
+    /// </summary>
+    private void ApplyPatch(List<(long id, string? newPath)> changes)
+    {
+        if (changes.Count == 0) return;
+        var map = Ids().map;
+        var q = CurrentQuery();
+        var leave = new HashSet<long>();
+        var moved = new HashSet<long>();
+        foreach (var (id, np) in changes)
+        {
+            if (np is null || Inside(np) is not { } rel) { leave.Add(id); continue; }
+            if (!map.TryGetValue(id, out var x)) continue;
+            var (m, r) = x;
+            m.Path[r] = np; m.Folder[r] = rel; m.Display[r] = FolderPaths.Display(rel);
+            m.Level[r] = (byte)ContentClassifier.ClassifyRelativeFolder(rel);
+            moved.Add(id);
+            var lv = (ContentLevel)m.Level[r];
+            bool levelShown = lv == ContentLevel.Very ? q.Very : lv == ContentLevel.Nsfw ? q.Nsfw : q.General;
+            bool inFolder = !InBrowse || (_settings.BrowseOwnOnly ? m.Display[r].Equals(_folder, StringComparison.OrdinalIgnoreCase) : FolderPaths.IsUnder(m.Display[r], _folder));
+            if (!levelShown || !inFolder) leave.Add(id);
+        }
+        // the tiles' files are where they went now (the viewer and the sharp versions read them from there)
+        if (_shownModel is { } sm)
+            for (int k = _firstFile; k < _order.Length && k < _paths.Length; k++)
+                if (_order[k] is int r && r >= 0 && r < sm.Count && moved.Contains(sm.Id[r])) _paths[k] = sm.Path[r];
+        // gone from the library: kept out of every list until the library is read again; the rest only leave this list
+        foreach (var (id, np) in changes) if (np is null || Inside(np) is null) _vanishing.Add(id);
+        HideShown(leave, true);
+        Interlocked.Increment(ref _modelVersion);          // the phone's lists follow
         if (ViewerOpen)
         {
-            if (IdAt(_vIndex) is var cur && cur >= 0 && ids.Contains(cur))
-            {
-                int next = -1;
-                for (int i = _vIndex + 1; i < _order.Length && next < 0; i++) { long x = IdAt(i); if (x >= 0 && !ids.Contains(x)) next = i; }
-                for (int i = _vIndex - 1; i >= _firstFile && next < 0; i--) { long x = IdAt(i); if (x >= 0 && !ids.Contains(x)) next = i; }
-                if (next >= 0) ShowIndex(next, remember: false); else CloseViewer(fromUser: false);
-            }
-            return;     // the grid under the viewer stays as it is until the library is read again (the viewer goes by its places)
+            if (View.IsHidden(_vIndex)) ShowIndex(_vIndex, remember: false);
+            else if (IdAt(_vIndex) is var cur && moved.Contains(cur)) ShowIndex(_vIndex, remember: false);   // its new place in the title
         }
-        foreach (var id in ids) _vanishing.Add(id);
-        BuildView(true);
     }
 
     /// <summary>The Delete key: the viewer's picture, else the selection, else the highlighted picture.</summary>
@@ -498,8 +544,20 @@ public partial class MainWindow
     /// After files changed: the folders involved are looked at again straight away, the view is laid out again where you were, the
     /// selection stays, and an open viewer stays on the same file (or the next one, when it went).
     /// </summary>
-    private async Task AfterChange(List<string> folders, string message, List<(string path, string why)> failed, bool quiet = false)
+    private async Task AfterChange(List<string> folders, string message, List<(string path, string why)> failed, bool quiet = false,
+        List<(long id, string? newPath)>? patch = null, bool newFiles = false)
     {
+        if (patch is not null)
+        {
+            ApplyPatch(patch);
+            PicksChanged();
+            StatusText.Text = message + (_picked.Count > 0 ? $"  ({_picked.Count:N0} still selected)" : "");
+            if (failed.Count > 0 && !quiet) ShowFailures(message, failed);
+            // the index catches up in the background; the changes are already on screen, so they don't count as waiting to be shown
+            await Task.Run(() => _engine.ScanFolders(folders.Where(f => f is not null)));
+            if (!newFiles) { _engine.ViewRefreshed(); UpdateChangeIndicator(); }
+            return;
+        }
         long viewId = ViewerOpen ? IdAt(_vIndex) : -1;
         var nextIds = new List<long>();
         if (ViewerOpen) for (int i = _vIndex + 1; i < Math.Min(_order.Length, _vIndex + 400); i++) { long x = IdAt(i); if (x >= 0) nextIds.Add(x); }

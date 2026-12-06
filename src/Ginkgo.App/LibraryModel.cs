@@ -348,9 +348,14 @@ public sealed class LibraryModel
         bool desc = Descending(sort) != q.Reverse;
         if (sort == "Random")
         {
-            units.Sort((a, b) => a.first.CompareTo(b.first));
-            var rnd = new Random(q.RandomSeed);
-            for (int k = units.Count - 1; k > 0; k--) { int j = rnd.Next(k + 1); (units[k], units[j]) = (units[j], units[k]); }
+            // each file's place comes from its own id and the shuffle (not from where it is in the list), so files leaving or
+            // arriving, or moving to another folder, leave everything else where it was
+            ulong seed = (ulong)(uint)q.RandomSeed * 0x9E3779B97F4A7C15UL;
+            var keys = new ulong[units.Count];
+            for (int k = 0; k < keys.Length; k++) keys[k] = Mix((ulong)Id[units[k].first] ^ seed);
+            var idx = Enumerable.Range(0, units.Count).ToArray();
+            Array.Sort(keys, idx);
+            units = idx.Select(k => units[k]).ToList();
             if (q.Reverse) units.Reverse();
         }
         else if (sort is "Name" or "Folder")
@@ -516,5 +521,14 @@ public sealed class LibraryModel
             st.Own++; st.Size += Size[i]; if (FirstSeen[i] > st.Newest) st.Newest = FirstSeen[i];
         }
         return stats;
+    }
+
+    /// <summary>A well-spread 64-bit number from another (SplitMix64's finish).</summary>
+    private static ulong Mix(ulong z)
+    {
+        z += 0x9E3779B97F4A7C15UL;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+        return z ^ (z >> 31);
     }
 }

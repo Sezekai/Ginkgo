@@ -50,11 +50,16 @@ public static class UiWatch
     {
         private readonly string _prev, _name;
         private readonly long _t0;
-        public StepScope(string name) { _name = name; _prev = _step; _step = name; _t0 = Stopwatch.GetTimestamp(); }
+        private readonly TimeSpan _gc0;
+        public StepScope(string name) { _name = name; _prev = _step; _step = name; _t0 = Stopwatch.GetTimestamp(); _gc0 = GC.GetTotalPauseDuration(); }
         public void Dispose()
         {
             double ms = (Stopwatch.GetTimestamp() - _t0) * 1000.0 / Stopwatch.Frequency;
-            if (ms >= 60) Note($"step {_name}: {ms:F0} ms");
+            if (ms >= 60)
+            {
+                double gc = (GC.GetTotalPauseDuration() - _gc0).TotalMilliseconds;
+                Note($"step {_name}: {ms:F0} ms" + (gc >= 5 ? $" (of which memory clean-up {gc:F0} ms)" : ""));
+            }
             _step = _prev;
         }
     }
