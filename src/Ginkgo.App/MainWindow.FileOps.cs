@@ -35,6 +35,9 @@ public partial class MainWindow
     private void InitFileOps()
     {
         View.Picked = IsPickedIndex;
+        // the library's folders, read once things have settled, so the right-click menu never waits for the drive
+        string root = _settings.LibraryRoot;
+        _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => FolderPickerWindow.Prime(root));
     }
 
     private long IdAt(int index) => _model is not null && index >= _firstFile && index < _order.Length && _order[index] >= 0 ? _model.Id[_order[index]] : -1;
@@ -125,12 +128,16 @@ public partial class MainWindow
 
     private string Abs(string rel) => rel.Length == 0 ? _settings.LibraryRoot : Path.Combine(_settings.LibraryRoot, rel);
     private bool ExistsRel(string rel) => Directory.Exists(Abs(rel));
+    /// <summary>For the right-click menu: from the folders as last read (no wait for the drive), else the drive.</summary>
+    private bool ExistsQuick(string rel) => FolderPickerWindow.Known(rel) ?? ExistsRel(rel);
 
     // ---- the right-click menu ----
 
     /// <summary>The file commands, added to a picture's right-click menu (in the grid or the viewer).</summary>
     private void AddFileOps(ContextMenu menu, int index)
     {
+        FolderPickerWindow.Prime(_settings.LibraryRoot);
+        using var __step = UiWatch.Step("right-click menu: file commands");
         var t = TargetsFor(index);
         if (t.Count == 0) return;
         string n = t.Count == 1 ? "" : $" ({t.Count:N0} files)";
@@ -157,13 +164,13 @@ public partial class MainWindow
         // into or out of NSFW / Very, in the same folder
         foreach (var (level, label) in new[] { (ContentLevel.Nsfw, "Move to the NSFW folder"), (ContentLevel.Very, "Move to the Very folder") })
         {
-            var can = t.Where(f => Inside(f.Path) is not null && f.Level < level && FileDestinations.ForLevel(f.Folder, level, ExistsRel) is not null).ToList();
+            var can = t.Where(f => Inside(f.Path) is not null && f.Level < level && FileDestinations.ForLevel(f.Folder, level, ExistsQuick) is not null).ToList();
             if (can.Count > 0) Item(menu, label + (can.Count == 1 ? "" : $" ({can.Count:N0} files)"), () => _ = MoveByRule(can, f => FileDestinations.ForLevel(f.Folder, level, ExistsRel), "Moving"),
                 true, "Into the NSFW (or NSFW › Very) folder inside the folder it is in now; made if it isn't there");
         }
         foreach (var (level, label) in new[] { (ContentLevel.General, "Move up to General"), (ContentLevel.Nsfw, "Move up to NSFW") })
         {
-            var can = t.Where(f => Inside(f.Path) is not null && f.Level > level && FileDestinations.ForLevel(f.Folder, level, ExistsRel) is not null).ToList();
+            var can = t.Where(f => Inside(f.Path) is not null && f.Level > level && FileDestinations.ForLevel(f.Folder, level, ExistsQuick) is not null).ToList();
             if (can.Count > 0) Item(menu, label + (can.Count == 1 ? "" : $" ({can.Count:N0} files)"), () => _ = MoveByRule(can, f => FileDestinations.ForLevel(f.Folder, level, ExistsRel), "Moving"),
                 true, "Out of its NSFW / Very folder, into the folder above");
         }
@@ -195,9 +202,9 @@ public partial class MainWindow
         MenuItem Folder(string rel, string header)
         {
             var it = new MenuItem { Header = header, IsEnabled = files.Count > 0 && !_opRunning, ToolTip = "Click to move here (into its NSFW / Very folder for NSFW / Very files)" };
-            var kids = SubFolders(rel);
+            var kids = KidsQuick(rel);
             void Move() { (it.Parent as MenuItem)?.SetCurrentValue(MenuItem.IsSubmenuOpenProperty, false); CloseMenus(it); _ = MoveByRule(files, f => FileDestinations.AverageTarget(rel, f.Level, ExistsRel), "Moving"); }
-            if (kids.Count == 0) it.Click += (_, e) => { if (e.OriginalSource == it) Move(); };
+            if (kids is { Count: 0 }) it.Click += (_, e) => { if (e.OriginalSource == it) Move(); };
             else
             {
                 // a folder with folders inside: hovering opens them, clicking it moves here
@@ -206,7 +213,9 @@ public partial class MainWindow
                 {
                     if (e.OriginalSource != it || it.Items.Count != 1 || it.Items[0] is not MenuItem { Header: "…" }) return;
                     it.Items.Clear();
-                    foreach (var k in kids) it.Items.Add(Folder(k, Path.GetFileName(k)));
+                    var list = kids ?? SubFolders(rel);
+                    if (list.Count == 0) it.Items.Add(new MenuItem { Header = "(no folders inside)", IsEnabled = false });
+                    foreach (var k in list) it.Items.Add(Folder(k, Path.GetFileName(k)));
                 };
                 it.PreviewMouseLeftButtonUp += (_, e) => { if (e.Source == it && it.IsMouseOver && !it.Items.Cast<object>().OfType<MenuItem>().Any(c => c.IsMouseOver)) { e.Handled = true; Move(); } };
             }
@@ -224,6 +233,10 @@ public partial class MainWindow
     }
 
     /// <summary>The folders inside a library folder, without NSFW / Very folders (those follow the files' rating).</summary>
+    /// <summary>The folders inside one, as last read and without level folders (null: not read yet).</summary>
+    private static List<string>? KidsQuick(string rel) =>
+        FolderPickerWindow.KnownChildren(rel)?.Where(r => !FileDestinations.IsLevelFolder(r) && !Path.GetFileName(r).StartsWith('.')).ToList();
+
     private List<string> SubFolders(string rel)
     {
         try
@@ -379,6 +392,7 @@ public partial class MainWindow
             return new OpOutcome(0, why, "Nothing was deleted.");
         }
         ReleaseFiles(files.Select(f => f.Path));
+        Vanish(files.Select(f => f.Id).ToHashSet());
         var failed = new List<(string, string)>();
         var gone = new List<long>();
         await RunWithProgress("Deleting", files.Count, (i, _) =>
@@ -387,9 +401,31 @@ public partial class MainWindow
             if (bad.Count > 0) lock (failed) failed.Add((files[i].Path, bad[0].why)); else lock (gone) gone.Add(files[i].Id);
         });
         foreach (var id in gone) _picked.Remove(id);
+        _vanishing.Clear();                 // the library is read again next: what went is gone, what Windows refused comes back
         string msg = $"{gone.Count:N0} file{(gone.Count == 1 ? "" : "s")} in the Recycle Bin.";
         await AfterChange(files.Select(f => f.Folder).ToList(), msg, failed, quiet);
         return new OpOutcome(gone.Count, failed, msg);
+    }
+
+    /// <summary>
+    /// Files being deleted go from view straight away, before Windows has finished with them: the viewer moves on to the next file
+    /// (or the one before), and the grid closes up. The library is read again afterwards, and anything Windows refused comes back.
+    /// </summary>
+    private void Vanish(HashSet<long> ids)
+    {
+        if (ViewerOpen)
+        {
+            if (IdAt(_vIndex) is var cur && cur >= 0 && ids.Contains(cur))
+            {
+                int next = -1;
+                for (int i = _vIndex + 1; i < _order.Length && next < 0; i++) { long x = IdAt(i); if (x >= 0 && !ids.Contains(x)) next = i; }
+                for (int i = _vIndex - 1; i >= _firstFile && next < 0; i--) { long x = IdAt(i); if (x >= 0 && !ids.Contains(x)) next = i; }
+                if (next >= 0) ShowIndex(next, remember: false); else CloseViewer(fromUser: false);
+            }
+            return;     // the grid under the viewer stays as it is until the library is read again (the viewer goes by its places)
+        }
+        foreach (var id in ids) _vanishing.Add(id);
+        BuildView(true);
     }
 
     /// <summary>The Delete key: the viewer's picture, else the selection, else the highlighted picture.</summary>

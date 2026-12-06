@@ -323,6 +323,7 @@ public partial class MainWindow
 
     private void ShowTileMenu(int index, bool inViewer)
     {
+        using var __step = UiWatch.Step("right-click menu");
         if (_model is null || index < 0 || index >= _order.Length) return;
         var menu = new ContextMenu();
         MenuItem Item(string text, Action act, bool enabled = true) { var it = new MenuItem { Header = text, IsEnabled = enabled }; it.Click += (_, _) => act(); menu.Items.Add(it); return it; }

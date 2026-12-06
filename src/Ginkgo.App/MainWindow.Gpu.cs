@@ -21,6 +21,7 @@ public partial class MainWindow
     /// <summary>At start: crash safety (two unclean exits in a row with the GPU grid → start with Current), then the check.</summary>
     private void StartGpu()
     {
+        using var __step = UiWatch.Step("starting the GPU grid");
         bool crashed = File.Exists(GpuMarker);
         if (crashed && _settings.Renderer == "GPU") _settings.GpuUncleanExits++;
         else if (!crashed) _settings.GpuUncleanExits = 0;

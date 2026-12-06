@@ -182,8 +182,46 @@ public sealed class FolderPickerWindow : Window
         }
     }
 
-    /// <summary>The library's folder list is read again next time (after folders were made or moved).</summary>
-    public static void Forget() => _all = null;
+    /// <summary>The library's folder list is read again (after folders were made or moved), in the background.</summary>
+    public static void Forget() { _all = null; _known = null; if (_lastRoot is { } r) Prime(r, force: true); }
+
+    // ---- the folders as last read, for the right-click menu (so opening it never waits for the drive) ----
+    private static HashSet<string>? _known;
+    private static string? _lastRoot;
+    private static long _readAt;
+    private static int _reading;
+
+    /// <summary>Reads the library's folders in the background (again when the last read is over two minutes old).</summary>
+    public static void Prime(string root, bool force = false)
+    {
+        _lastRoot = root;
+        if (!force && _known is not null && Environment.TickCount64 - _readAt < 120_000) return;
+        if (Interlocked.Exchange(ref _reading, 1) == 1) return;
+        Task.Run(() =>
+        {
+            try
+            {
+                var list = ReadAll(root);
+                _all = list;
+                _known = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+                _readAt = Environment.TickCount64;
+            }
+            finally { Interlocked.Exchange(ref _reading, 0); }
+        });
+    }
+
+    /// <summary>Is there a folder at this place (relative)? Null when the folders haven't been read yet.</summary>
+    public static bool? Known(string rel) => rel.Length == 0 ? true : _known?.Contains(rel);
+
+    /// <summary>The folders directly inside this one, from the last read; null when they haven't been read yet.</summary>
+    public static List<string>? KnownChildren(string rel)
+    {
+        var k = _known;
+        if (k is null) return null;
+        string pre = rel.Length == 0 ? "" : rel + "\\";
+        return k.Where(f => f.StartsWith(pre, StringComparison.OrdinalIgnoreCase) && f.Length > pre.Length && f.IndexOf('\\', pre.Length) < 0)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 }
 
 /// <summary>A small themed question with a text box.</summary>

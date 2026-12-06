@@ -102,6 +102,7 @@ public partial class MainWindow
 
     private void TickFavourites()
     {
+        using var __step = UiWatch.Step("favourites (timer)");
         var p = _fav.Progress;
         FavBar.Visibility = p.Running ? Visibility.Visible : Visibility.Collapsed;
         if (p.Running) FavBar.Value = p.Fraction;

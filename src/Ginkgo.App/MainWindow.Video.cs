@@ -315,6 +315,7 @@ public partial class MainWindow
     /// <summary>The grid's items changed (a refresh, another sort or folder): playing videos follow their tiles; a preview stops.</summary>
     private void VideoItemsChanged()
     {
+        using var __step = UiWatch.Step("video tiles");
         _previewTimer?.Stop();
         if (_previewIdx >= 0) StopPreview();
         EndHoverPlay();

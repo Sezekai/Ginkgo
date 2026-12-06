@@ -17,6 +17,7 @@ public partial class MainWindow
     /// <summary>Every look in effect (at start and whenever Appearance changes one).</summary>
     private void ApplyLooks()
     {
+        using var __step = UiWatch.Step("applying the look");
         // each look is put into effect on its own: one that fails (a setting that can't be shown) is logged, put back to
         // Ginkgo's default and tried again, so a bad setting can never stop Ginkgo from starting
         Safe("logo", () => { Logo.Apply(_settings.Logo); Logo.SetButtonColours(_settings.Look); }, () => _settings.Logo = new LogoLook());

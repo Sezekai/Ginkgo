@@ -646,6 +646,7 @@ public sealed class ThumbLoader : IDisposable
 
     private void Drain()
     {
+        using var __step = UiWatch.Step("thumbnails arriving");
         Volatile.Write(ref _drainQueued, 0);
         bool any = false;
         long now = Stopwatch.GetTimestamp();
@@ -725,6 +726,33 @@ public sealed class ThumbLoader : IDisposable
 
     /// <summary>UI thread. A fade has finished: the picture faded from is no longer needed.</summary>
     public void EndFade(Entry e) { e.FadeSecs = 0; var p = e.Prev; e.Prev = null; PixPool.Return(p); }
+
+    /// <summary>
+    /// UI thread. Takes over the pictures another loader already has in memory, for the same files at their places in this list
+    /// (<paramref name="newIndexOfOld"/>: old place → new place, -1 when the file isn't in this list), when they are still the same
+    /// thumbnail (one made again, as for a turned picture, is read afresh). A list read again after a change then shows at once
+    /// instead of loading every picture again. The other loader is left empty.
+    /// </summary>
+    public int Adopt(ThumbLoader old, int[] newIndexOfOld)
+    {
+        int taken = 0;
+        for (var node = old._lru.First; node is not null; node = node.Next)
+        {
+            var e = node.Value;
+            int ni = e.Index >= 0 && e.Index < newIndexOfOld.Length ? newIndexOfOld[e.Index] : -1;
+            bool same = ni >= 0 && ni < _paths.Length && !_cache.ContainsKey(ni) && e.Tier >= 0 && e.Tier < _tiers.Length && e.Tier < old._tiers.Length
+                && _tiers[e.Tier].Len[ni] > 0 && _tiers[e.Tier].Len[ni] == old._tiers[e.Tier].Len[e.Index]
+                && _tiers[e.Tier].Off[ni] == old._tiers[e.Tier].Off[e.Index] && _tiers[e.Tier].Pack[ni] == old._tiers[e.Tier].Pack[e.Index];
+            if (!same) { PixPool.Return(e.Pix); PixPool.Return(e.Prev); continue; }
+            PixPool.Return(e.Prev);
+            var ne = new Entry { Index = ni, Tier = e.Tier, Pix = e.Pix, PixelWidth = e.PixelWidth, Bytes = e.Bytes, Drawn = e.Drawn, Touched = e.Touched };
+            _cache[ni] = _lru.AddLast(ne);
+            _bytes += e.Bytes;
+            taken++;
+        }
+        old._cache.Clear(); old._lru.Clear(); old._bytes = 0;
+        return taken;
+    }
 
     public void Dispose() { _cts.Cancel(); }
 }

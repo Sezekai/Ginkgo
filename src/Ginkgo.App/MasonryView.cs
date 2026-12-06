@@ -325,6 +325,7 @@ public sealed class MasonryView : FrameworkElement
 
     public void SetItems(ItemSpec[] items, string?[]? labels, bool keepPosition = false, int coverCount = 0)
     {
+        using var __step = UiWatch.Step("laying out the grid");
         CoverCount = Math.Clamp(coverCount, 0, items.Length);
         double keep = _offset;
         InRelayout = true;
@@ -688,6 +689,7 @@ public sealed class MasonryView : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
+        using var __step = UiWatch.Step("drawing the grid");
         var sw = Stopwatch.StartNew();
         dc.PushClip(new RectangleGeometry(new Rect(0, -EdgeBleed, ActualWidth, ActualHeight + 2 * EdgeBleed)));
         try { RenderInside(dc, sw); }

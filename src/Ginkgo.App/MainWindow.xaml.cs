@@ -54,6 +54,8 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
+        UiWatch.Start(Dispatcher);
+        using var __step = UiWatch.Step("opening the window");
         ThemeKit.Apply(_settings.Theme, _settings.Look);           // the theme and button look, before anything is drawn
         InitializeComponent();
         System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
@@ -157,7 +159,7 @@ public partial class MainWindow : Window
         _searchDelay.Tick += (_, _) => { _searchDelay.Stop(); BuildView(false); };
         _folderDelay.Tick += (_, _) => { _folderDelay.Stop(); BuildView(false); };
 
-        _engine.Opened += () => Dispatcher.InvokeAsync(async () => await ReloadModel(false));
+        _engine.Opened += () => { UiWatch.Note("index opened"); Dispatcher.InvokeAsync(async () => await ReloadModel(false)); };
         _engine.DataChanged += () => Dispatcher.BeginInvoke(UpdateChangeIndicator);
 
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.5) };
@@ -169,7 +171,8 @@ public partial class MainWindow : Window
         SearchBox.GotKeyboardFocus += (_, _) => ApplyBar();
         SearchBox.LostKeyboardFocus += (_, _) => ApplyBar();
         TopBar.MouseLeave += (_, _) => _ignoreOverUntil = 0;
-        Loaded += (_, _) => { _engine.Start(); UpdateInset(); ApplyBar(); };
+        Loaded += (_, _) => { UiWatch.Note("window loaded"); using (UiWatch.Step("starting the engine")) _engine.Start(); UpdateInset(); ApplyBar(); };
+        ContentRendered += (_, _) => UiWatch.Note("window first drawn");
         // while Ginkgo is the window in use, it comes first; in the background it is an ordinary program again
         Activated += (_, _) => { try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.AboveNormal; } catch { } View.Refresh(); };
         Deactivated += (_, _) => { try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.Normal; } catch { } };
@@ -204,11 +207,15 @@ public partial class MainWindow : Window
         var fm = await Task.Run(() => LibraryModel.Load(db, favRoot, favourites: true));
         _libModel = m; _favModel = fm;
         Interlocked.Increment(ref _modelVersion);       // the phone reads the lists again
-        _dupResult = ForModel(_dupResult, m);                      // the duplicate finder's groups, found again in the new list
-        MigrateFolderRules(m);
-        _fav.RequestSync();
-        _engine.ViewRefreshed();
-        UpdateChangeIndicator();
+        UiWatch.Note($"library read: {m.Count:N0} files, {fm.Count:N0} favourites, {sw.Elapsed.TotalSeconds:F1} s");
+        using (UiWatch.Step("library read: duplicates, rules, favourites"))
+        {
+            _dupResult = ForModel(_dupResult, m);                      // the duplicate finder's groups, found again in the new list
+            MigrateFolderRules(m);
+            _fav.RequestSync();
+            _engine.ViewRefreshed();
+            UpdateChangeIndicator();
+        }
         await BuildViewAsync(keepPosition);
         StatusText.Text = $"library loaded in {sw.Elapsed.TotalSeconds:F1}s";
     }
@@ -216,6 +223,7 @@ public partial class MainWindow : Window
     /// <summary>Old settings hid a folder together with everything inside it; each folder now stands alone, so spell the old rule out.</summary>
     private void MigrateFolderRules(LibraryModel m)
     {
+        using var __step = UiWatch.Step("folder rules");
         if (_settings.FolderRulesVersion == 2) MigrateFolderRules3();
         if (_settings.FolderRulesVersion >= 2) return;
         var all = new HashSet<string>(m.Folder.Take(m.Count), StringComparer.OrdinalIgnoreCase);
@@ -276,6 +284,14 @@ public partial class MainWindow : Window
         q.RowFilter = VideoRowFilter();
         bool tools = InTools; string tool = _settings.Tool; var dupResult = tools && tool == "Duplicates" ? (_dupResult = ForModel(_dupResult, model)) : _dupResult;
         if (tools && tool == "LowRes") { var low = LowResFilter(model); var vf0 = q.RowFilter; q.RowFilter = vf0 is null ? low : r => low(r) && vf0(r); q.HideCopies = false; }
+        if (_vanishing.Count > 0)
+        {
+            // files being deleted leave the grid at once (they come back if the Recycle Bin refuses them)
+            var gone = new HashSet<long>(_vanishing); var vf1 = q.RowFilter; var ids0 = model.Id;
+            q.RowFilter = vf1 is null ? r => !gone.Contains(ids0[r]) : r => !gone.Contains(ids0[r]) && vf1(r);
+        }
+        // the pictures already in memory, for the same files in the new list (so it shows at once instead of loading again)
+        var prevPaths = _paths; int prevFirst = _firstFile;
         var result = await Task.Run(() =>
         {
             BrowsePage? page = null;
@@ -296,9 +312,16 @@ public partial class MainWindow : Window
                 if (b.Collapsed) { for (int k = b.First + 1; k < b.First + b.Count; k++) slice.specs[k] = slice.specs[k] with { Hidden = true }; }
                 else if (b.Count > 1) slice.specs[b.First] = slice.specs[b.First] with { Block = b.Count, Wide = b.Count > q.SetLimit };
             }
-            return (order, page, slice, sets, copies);
+            int newFirst = page?.FirstFile ?? 0;
+            var byPath = new Dictionary<string, int>(slice.paths.Length, StringComparer.Ordinal);
+            for (int i = newFirst; i < slice.paths.Length; i++) if (slice.paths[i] is { } sp) byPath.TryAdd(sp, i);
+            var carry = new int[prevPaths.Length];
+            for (int j = 0; j < carry.Length; j++) carry[j] = j >= prevFirst && prevPaths[j] is { } pp && byPath.TryGetValue(pp, out int ni) ? ni : -1;
+            return (order, page, slice, sets, copies, carry);
         });
         if (version != _buildVersion) return;                     // something newer was asked for meanwhile
+        using var __step = UiWatch.Step("showing the list");
+        long __t0 = Stopwatch.GetTimestamp();
         _page = result.page;
         _firstFile = result.page?.FirstFile ?? 0;
         if (result.page is not null && result.page.Folder != _folder) { _folder = result.page.Folder; UpdateNavUi(); }   // the folder has gone (or is hidden): its nearest parent instead
@@ -309,11 +332,17 @@ public partial class MainWindow : Window
         _sets = result.sets; _copies = result.copies;
         View.Sets = _sets;
         var ids = result.slice.ids;
-        DetachLoader();
+        var oldLoader = _loader;
+        View.Thumbs = null; _loader = null;
         var (decoded, encoded) = CacheBudgets();
         _loader = new ThumbLoader(result.slice.tiers, _paths, result.slice.origW, stores.Large, Engine.NoCap,
             (i, loc) => _engine.QueueLarge(ids[i], loc.Pack, loc.Off, loc.Len), Dispatcher, () => View.Refresh(), decoded, encoded)
         { FadeEnabled = _settings.FadeSharpening };
+        if (oldLoader is not null)
+        {
+            using (UiWatch.Step("keeping the pictures in memory")) _loader.Adopt(oldLoader, result.carry);
+            oldLoader.Dispose();
+        }
         ThumbLoader.Crop?[] covers = Array.Empty<ThumbLoader.Crop?>();
         if (result.page is { } cp && grid && cp.FirstFile > 0)
         {
@@ -353,7 +382,11 @@ public partial class MainWindow : Window
                 ? (_dupResult is null ? "Press Find to look for copies of the same file in each top-level folder." : "No copies found with these options.")
                 : "Nothing falls below these minimums in the folders chosen in Select folders.";
         if (InTools && _settings.Tool == "Duplicates" && _dupResult is { } dr) CountText.Text = $"{dr.Blocks.Count:N0} groups, {_order.Length:N0} files";
+        if (!_firstViewNoted) { _firstViewNoted = true; UiWatch.Note($"first view shown: {_order.Length:N0} tiles ({(Stopwatch.GetTimestamp() - __t0) * 1000.0 / Stopwatch.Frequency:F0} ms on the window's thread)"); }
     }
+    private bool _firstViewNoted;
+    /// <summary>Files being deleted: left out of the grid until the library is read again.</summary>
+    private readonly HashSet<long> _vanishing = new();
 
     /// <summary>The length shown on video tiles.</summary>
     private string?[] BadgeTexts(int[] order, byte[] badges)
@@ -596,6 +629,7 @@ public partial class MainWindow : Window
 
     private void UpdateChangeIndicator()
     {
+        using var __step = UiWatch.Step("change indicator");
         int n = _engine.ChangesSinceView;
         UpdateBtn.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateBtn.Content = n > 0 ? $"Update view ({n:N0} changes)" : "Update view";
@@ -606,6 +640,7 @@ public partial class MainWindow : Window
 
     private void Tick()
     {
+        using var __step = UiWatch.Step("timer (status, GIFs, details)");
         long now = Stopwatch.GetTimestamp();
         _fps = _frames / ((now - _lastTick) / (double)Stopwatch.Frequency); _frames = 0; _lastTick = now;
         if (_syncPending) SyncBar();
