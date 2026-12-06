@@ -10,23 +10,53 @@ namespace Ginkgo.App;
 /// </summary>
 public static class FileOps
 {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHQueryRecycleBin(string pszRootPath, ref SHQUERYRBINFO info);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder volumeName, int length);
 
-    /// <summary>Null when the file's drive has a Recycle Bin, else why not.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _bins = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Null when the file's drive has a Recycle Bin, else why not. Quick: it looks at the kind of drive and at the drive's Recycle
+    /// Bin setting ("Don't move files to the Recycle Bin"), not at what is in the bin (asking Windows about that adds up the whole
+    /// bin, which can take minutes). Each drive is looked at once a run. If Windows would still delete a file for good (it is too
+    /// big for the bin), Windows asks first and nothing is deleted without a yes.
+    /// </summary>
     public static string? NoRecycleBin(string path)
     {
+        string? root;
+        try { root = Path.GetPathRoot(Path.GetFullPath(path)); }
+        catch (Exception ex) { return ex.Message; }
+        if (string.IsNullOrEmpty(root)) return "Windows can't tell which drive it is on";
+        if (root.StartsWith(@"\\")) return "it is on a network drive, which has no Recycle Bin";
+        return _bins.GetOrAdd(root, BinOf);
+    }
+
+    private static string? BinOf(string root)
+    {
+        string drive = root.TrimEnd('\\');
         try
         {
-            string? root = Path.GetPathRoot(Path.GetFullPath(path));
-            if (string.IsNullOrEmpty(root)) return "Windows can't tell which drive it is on";
-            if (root.StartsWith(@"\\")) return "it is on a network drive, which has no Recycle Bin";
-            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
-            int hr = SHQueryRecycleBin(root, ref info);
-            return hr == 0 ? null : $"the drive {root.TrimEnd('\\')} has no Recycle Bin";
+            var d = new DriveInfo(root);
+            if (d.DriveType is DriveType.Network) return $"{drive} is a network drive, which has no Recycle Bin";
+            if (d.DriveType is DriveType.CDRom) return $"{drive} is a disc drive";
+            if (d.DriveType is not (DriveType.Fixed or DriveType.Removable)) return $"Windows has no Recycle Bin for {drive}";
+            // the drive's own setting: "Don't move files to the Recycle Bin. Remove files immediately when deleted."
+            var sb = new System.Text.StringBuilder(64);
+            if (GetVolumeNameForVolumeMountPoint(root, sb, sb.Capacity))
+            {
+                string vol = sb.ToString();
+                int a = vol.IndexOf('{'), b = vol.IndexOf('}');
+                if (a >= 0 && b > a)
+                {
+                    using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                        @"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\" + vol[a..(b + 1)]);
+                    if (key?.GetValue("NukeOnDelete") is int nuke && nuke != 0)
+                        return $"the Recycle Bin is switched off for {drive} (Recycle Bin › Properties)";
+                }
+            }
+            return null;
         }
-        catch (Exception ex) { return ex.Message; }
+        catch (Exception ex) { return $"Windows couldn't say whether {drive} has a Recycle Bin ({ex.Message})"; }
     }
 
     /// <summary>Sends files to the Recycle Bin, one at a time. Returns the ones that went and the ones that didn't (with why).</summary>

@@ -146,11 +146,15 @@ public sealed class FavouritesService
     /// Sends a file to the Recycle Bin of its drive, without asking. If Windows would have to delete it for good instead (a drive
     /// with no Recycle Bin), Windows asks first; saying no leaves the file. True when the file is gone.
     /// </summary>
+    /// <summary>The window Windows' own questions belong to (so "delete this for good?" shows in front, never hidden behind).</summary>
+    public static IntPtr Owner;
+
     public static bool Recycle(string path)
     {
         if (!File.Exists(path)) return true;
         var op = new SHFILEOPSTRUCT
         {
+            hwnd = Owner,
             wFunc = FO_DELETE, pFrom = path + "\0\0",
             fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING,
         };

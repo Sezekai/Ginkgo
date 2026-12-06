@@ -369,7 +369,9 @@ public partial class MainWindow
     {
         if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
         if (files.Count == 0) return OpOutcome.Nothing("Nothing to delete.");
-        var blocked = files.Select(f => (f, why: FileOps.NoRecycleBin(f.Path))).Where(x => x.why is not null).ToList();
+        StatusText.Text = "Checking the Recycle Bin…";
+        var blocked = await Task.Run(() => files.Select(f => (f, why: FileOps.NoRecycleBin(f.Path))).Where(x => x.why is not null).ToList());
+        if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
         if (blocked.Count > 0)
         {
             var why = blocked.Select(b => (b.f.Path, b.why! + " — Ginkgo only deletes to the Recycle Bin")).ToList();
@@ -391,13 +393,19 @@ public partial class MainWindow
     }
 
     /// <summary>The Delete key: the viewer's picture, else the selection, else the highlighted picture.</summary>
-    private void DeleteKey()
+    private bool _deleteAsked;
+
+    private async void DeleteKey()
     {
+        if (_deleteAsked || _opRunning) return;   // a second press while the first is still being checked does nothing
         int index = ViewerOpen ? _vIndex : _picked.Count > 0 ? -1 : View.SelectedIndex >= 0 ? View.SelectedIndex : View.HoverIndex;
         if (ViewerOpen && IsPickedIndex(_vIndex)) index = _vIndex;      // the open picture is in the selection: all of it
         var t = TargetsFor(index);
         if (t.Count == 0) { StatusText.Text = "Highlight a picture (arrow keys or the mouse) or select some, then press Delete."; return; }
-        _ = Delete(t);
+        _deleteAsked = true;
+        try { await Delete(t); }
+        catch (Exception ex) { ShowFailures("Nothing was deleted.", new() { ("", ex.Message) }); }
+        finally { _deleteAsked = false; }
     }
 
     /// <summary>Lets go of the files: their videos stop (players keep files open, which would stop them moving or being deleted).</summary>
