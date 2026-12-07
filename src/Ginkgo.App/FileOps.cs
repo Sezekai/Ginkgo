@@ -124,14 +124,30 @@ public static class FileOps
                     catch { enc.Frames.Clear(); enc.Frames.Add(BitmapFrame.Create(turned)); }
                     break;
             }
-            string temp = Path.Combine(Path.GetDirectoryName(path)!, "." + Path.GetFileName(path) + ".ginkgo-turn");
+            byte[] turnedBytes;
+            using (var outMs = new MemoryStream()) { enc.Save(outMs); turnedBytes = outMs.ToArray(); }
+            // written into the same file (not a new file put in its place), so Windows keeps it as the same file: Ginkgo's index,
+            // the favourite link and its place in every list stay. The original is kept beside it until the new one is in.
+            string backup = Path.Combine(Path.GetDirectoryName(path)!, "." + Path.GetFileName(path) + ".ginkgo-was");
+            File.WriteAllBytes(backup, bytes);
+            File.SetAttributes(backup, FileAttributes.Hidden);
             try
             {
-                using (var f = File.Create(temp)) enc.Save(f);
-                File.Replace(temp, path, null, ignoreMetadataErrors: true);
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    f.SetLength(0);
+                    f.Write(turnedBytes, 0, turnedBytes.Length);
+                    f.Flush(true);
+                }
                 try { File.SetCreationTimeUtc(path, created); } catch { }
             }
-            finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
+            catch
+            {
+                try { using var f = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None); f.SetLength(0); f.Write(bytes, 0, bytes.Length); } catch { }
+                try { File.SetAttributes(backup, FileAttributes.Normal); File.Delete(backup); } catch { }
+                throw;
+            }
+            try { File.SetAttributes(backup, FileAttributes.Normal); File.Delete(backup); } catch { }
         }
     }
 

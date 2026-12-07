@@ -118,6 +118,30 @@ public static class ThumbnailPipeline
         }
     }
 
+    private static readonly object OneLock = new();
+
+    /// <summary>
+    /// Makes one picture's thumbnails now (a picture that was just turned) and records them, so it shows the new way at once
+    /// instead of waiting its turn. Null when it can't be read.
+    /// </summary>
+    public static (ThumbResult th, Loc full, Loc small, Loc micro)? MakeNow(IndexDb db, ThumbStores stores, long id, string path)
+    {
+        try
+        {
+            var th = ThumbMaker.Make(path);
+            var f = stores.Full.Append(th.Bytes); var s = stores.Small.Append(th.Small); var m = stores.Micro.Append(th.Micro);
+            var o = new Outcome(id, th, new Loc(f.pack, f.offset, f.length), new Loc(s.pack, s.offset, s.length), new Loc(m.pack, m.offset, m.length));
+            lock (OneLock)
+            {
+                Commit(db, stores, new List<Outcome> { o });
+                using var c = db.Open(); using var cmd = c.CreateCommand();
+                cmd.CommandText = "UPDATE files SET l_pack=0, l_off=0, l_len=0 WHERE id=$id"; cmd.Parameters.AddWithValue("$id", id); cmd.ExecuteNonQuery();
+            }
+            return (th, o.Full, o.Small, o.Micro);
+        }
+        catch { return null; }
+    }
+
     private static void Commit(IndexDb db, ThumbStores stores, List<Outcome> batch)
     {
         stores.Flush(); // thumbnails must be in the files before the index says where they are

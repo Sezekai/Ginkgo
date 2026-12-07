@@ -34,6 +34,29 @@ public sealed class FavouritesService
     public bool IsStarred(long id) => _state.IsStarred(id);
     public bool IsFavouriteFile(long id) => _state.FavIds.Contains(id);
 
+    /// <summary>
+    /// The other files with the same content as this one, so a change can be made to both: the Favourites copies of a starred
+    /// file, or the originals of a favourite. Background thread (it may read files to compare them).
+    /// </summary>
+    public List<string> TwinsOf(long id, string path)
+    {
+        var st = _state;
+        var result = new List<string>();
+        if (_engine.Db is null || !st.IsStarred(id)) return result;
+        try
+        {
+            if (st.FavIds.Contains(id))
+            {
+                // a favourite: the originals with its content
+                if (st.HashOf.TryGetValue(id, out long h))
+                    foreach (var o in st.Starred) if (st.HashOf.TryGetValue(o, out long oh) && oh == h && st.PathOf.TryGetValue(o, out var op)) result.Add(op);
+            }
+            else result.AddRange(FavouriteIndex.CopiesOf(_engine.Db, st, id));
+        }
+        catch { }
+        return result.Where(p => !string.Equals(p, path, StringComparison.OrdinalIgnoreCase) && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
     /// <summary>Works the stars out again (one at a time; a request while one runs makes it run once more after).</summary>
     public void RequestSync()
     {

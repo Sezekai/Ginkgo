@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Ginkgo.Core;
+using Ginkgo.Data;
 
 namespace Ginkgo.App;
 
@@ -363,22 +364,82 @@ public partial class MainWindow
     private static bool SameDir(string file, string dir) =>
         string.Equals(Path.GetFullPath(Path.GetDirectoryName(file)!).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Turns pictures a quarter turn. Each is written back into the same file, so it keeps its place everywhere (lists, favourites).
+    /// A favourite's twin is turned the same way, so they still match: the Favourites copy of a starred picture, or the original
+    /// of a favourite. New thumbnails are made straight away, and the grid and the viewer show the new way at once, in place.
+    /// </summary>
     private async Task<OpOutcome> Rotate(List<OpFile> files, bool clockwise, bool quiet = false)
     {
         if (_opRunning) return OpOutcome.Nothing("Another file command is still running.");
         var turnable = files.Where(f => FileOps.CanRotate(f.Path)).ToList();
         var failed = files.Where(f => !FileOps.CanRotate(f.Path)).Select(f => (f.Path, $"Ginkgo can't turn {Path.GetExtension(f.Path)} files")).ToList();
         if (turnable.Count == 0) { if (!quiet) ShowFailures("Nothing was turned.", failed); return new OpOutcome(0, failed, "Nothing was turned."); }
-        ReleaseFiles(turnable.Select(f => f.Path));
-        int turned = 0;
-        await RunWithProgress("Turning", turnable.Count, (i, _) =>
+        // the twins (worked out off the window's thread: it may have to read files to compare them)
+        var mine = turnable.Select(f => (f.Id, f.Path)).ToList();
+        var twins = await Task.Run(() => mine.SelectMany(f => _fav.TwinsOf(f.Id, f.Path)).ToList());
+        var all = turnable.Select(f => f.Path).Concat(twins).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        ReleaseFiles(all);
+        var done = new List<string>();
+        await RunWithProgress("Turning", all.Count, (i, _) =>
         {
-            try { FileOps.Rotate(turnable[i].Path, clockwise); Interlocked.Increment(ref turned); }
-            catch (Exception ex) { lock (failed) failed.Add((turnable[i].Path, ex.Message)); }
+            try { FileOps.Rotate(all[i], clockwise); lock (done) done.Add(all[i]); }
+            catch (Exception ex) { lock (failed) failed.Add((all[i], ex.Message)); }
         });
-        string msg = $"Turned {turned:N0} {(turned == 1 ? "picture" : "pictures")} {(clockwise ? "clockwise" : "anticlockwise")}.";
-        await AfterChange(turnable.Select(f => f.Folder).ToList(), msg, failed, quiet);
+        int turned = turnable.Count(f => done.Contains(f.Path, StringComparer.OrdinalIgnoreCase));
+        int twinCount = done.Count - turned;
+        string msg = $"Turned {turned:N0} {(turned == 1 ? "picture" : "pictures")} {(clockwise ? "clockwise" : "anticlockwise")}" +
+                     (twinCount > 0 ? $" (and {twinCount:N0} favourite twin{(twinCount == 1 ? "" : "s")}, so {(twinCount == 1 ? "it stays" : "they stay")} the same)." : ".");
+        StatusText.Text = msg;
+        // the index first (sizes and dates), then new thumbnails at once, then the screen
+        var ids = Ids().byPath;
+        var folders = done.Select(Inside).Where(x => x is not null).Select(x => x!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var db = _engine.Db; var stores = _engine.Stores;
+        var work = done.Select(p => (path: p, id: ids.TryGetValue(p, out long id) ? id : -1)).Where(x => x.id >= 0).ToList();
+        var made = await Task.Run(() =>
+        {
+            _engine.ScanFolders(folders);
+            var list = new List<(long id, string path, ThumbResult th, Loc full, Loc small, Loc micro)>();
+            if (db is null || stores is null) return list;
+            foreach (var (path, id) in work)
+                if (ThumbnailPipeline.MakeNow(db, stores, id, path) is { } r) list.Add((id, path, r.th, r.full, r.small, r.micro));
+            return list;
+        });
+        foreach (var (id, path, th, full, small, micro) in made)
+        {
+            if (RowOf(id) is { } x)
+            {
+                var (m, r) = x;
+                m.W[r] = th.Width; m.H[r] = th.Height;
+                m.FullPack[r] = full.Pack; m.FullOff[r] = full.Off; m.FullLen[r] = full.Len;
+                m.SmallPack[r] = small.Pack; m.SmallOff[r] = small.Off; m.SmallLen[r] = small.Len;
+                m.MicroPack[r] = micro.Pack; m.MicroOff[r] = micro.Off; m.MicroLen[r] = micro.Len;
+                m.LargePack[r] = 0; m.LargeOff[r] = 0; m.LargeLen[r] = 0;
+                try { var fi = new FileInfo(path); m.Size[r] = fi.Length; } catch { }
+            }
+            ForgetViewerPictures(path);
+            for (int k = _firstFile; k < _order.Length; k++)
+            {
+                if (IdAt(k) != id) continue;
+                View.SetAspect(k, ThumbMaker.ClampAspect(th.Width, th.Height));
+                _loader?.Renew(k, (micro.Pack, micro.Off, micro.Len), (small.Pack, small.Off, small.Len), (full.Pack, full.Off, full.Len), th.Width);
+            }
+        }
+        Interlocked.Increment(ref _modelVersion);
+        View.InvalidateVisual();
+        if (ViewerOpen && done.Contains(_paths[_vIndex], StringComparer.OrdinalIgnoreCase)) ShowIndex(_vIndex, remember: false);
+        _fav.RequestSync();                 // the turned favourite and its twin are compared again (they match: both turned the same way)
+        _engine.ViewRefreshed(); UpdateChangeIndicator();
+        if (failed.Count > 0 && !quiet) ShowFailures(msg, failed);
         return new OpOutcome(turned, failed, msg);
+    }
+
+    /// <summary>The viewer reads this picture afresh next time (it changed on the drive).</summary>
+    private void ForgetViewerPictures(string path)
+    {
+        lock (_vCache)
+            foreach (var k in _vCache.Keys.Where(k => k.StartsWith(path + "|", StringComparison.OrdinalIgnoreCase)).ToList()) _vCache.Remove(k);
+        if (string.Equals(_vFullPath, path, StringComparison.OrdinalIgnoreCase)) { _vFullPath = null; _vFullBmp = null; }
     }
 
     /// <summary>To the Recycle Bin. On a drive without one, nothing is deleted and the reason is shown.</summary>
@@ -451,7 +512,11 @@ public partial class MainWindow
             if (np is null || Inside(np) is not { } rel) { leave.Add(id); continue; }
             if (!map.TryGetValue(id, out var x)) continue;
             var (m, r) = x;
+            string oldDisplay = m.Display[r];
             m.Path[r] = np; m.Folder[r] = rel; m.Display[r] = FolderPaths.Display(rel);
+            // moved to another folder (Find Higher Quality, Upscale, Combine, Average & LQ, a folder of your choice): it leaves the
+            // list it was in, wherever that is; into or out of its NSFW / Very folder it stays (same folder, another rating)
+            if (!string.Equals(oldDisplay, m.Display[r], StringComparison.OrdinalIgnoreCase)) leave.Add(id);
             m.Level[r] = (byte)ContentClassifier.ClassifyRelativeFolder(rel);
             moved.Add(id);
             var lv = (ContentLevel)m.Level[r];

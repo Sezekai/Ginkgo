@@ -754,5 +754,23 @@ public sealed class ThumbLoader : IDisposable
         return taken;
     }
 
+    /// <summary>UI thread. A file's thumbnails were made again (it was turned): where they are now, and its picture is read afresh.</summary>
+    public void Renew(int index, (int pack, long off, int len) micro, (int pack, long off, int len) small, (int pack, long off, int len) full, int origW)
+    {
+        if (index < 0 || index >= _paths.Length) return;
+        void Set(int t, (int pack, long off, int len) x) { var d = _tiers[t]; d.Pack[index] = x.pack; d.Off[index] = x.off; d.Len[index] = x.len; }
+        Set(0, micro); Set(1, small); Set(2, full); Set(3, (0, 0, 0));
+        _origW[index] = origW;
+        if (_cache.Remove(index, out var node))
+        {
+            _lru.Remove(node); _bytes -= node.Value.Bytes;
+            PixPool.Return(node.Value.Pix); PixPool.Return(node.Value.Prev);
+        }
+        lock (_encLock)
+            for (int t = 0; t < 4; t++)
+                if (_enc.Remove((long)index * 4 + t, out var en)) { _encLru.Remove(en); _encBytes -= en.Value.data.Length; }
+        _largeFailed.TryRemove(index, out _);
+    }
+
     public void Dispose() { _cts.Cancel(); }
 }

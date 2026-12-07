@@ -296,6 +296,11 @@ public partial class MainWindow
         string key = DefaultKey;
         var v = CaptureLook();
         v.Search = "";                                   // a default starts with nothing typed
+        if (!InBrowse)
+        {
+            // Home's (and Favourites') default includes which folders it shows, so Show default in the folder chooser brings them back
+            v.OffFolders = _settings.OffFolders.ToList(); v.NsfwOff = _settings.NsfwOff.ToList(); v.VeryOff = _settings.VeryOff.ToList();
+        }
         _settings.Defaults[key] = v;
         SaveSettings();
         StatusText.Text = $"Saved as the default for {KeyName(key)}. Return to default brings it back.";

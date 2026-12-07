@@ -119,8 +119,19 @@ public partial class MainWindow
             string jpg = Path.Combine(dir, "a.jpg"), png = Path.Combine(dir, "b.png");
             Save(new JpegBitmapEncoder { QualityLevel = 90 }, Pic(64, 32), jpg);
             Save(new PngBitmapEncoder(), Pic(40, 24), png);
+            var idBefore = Ginkgo.Data.FileIdProviders.Default?.GetFileId(jpg, false);
             FileOps.Rotate(jpg, clockwise: true);
             FileOps.Rotate(png, clockwise: false);
+            // turned in place: Windows still has it as the same file (so it keeps its row, favourite link and place)
+            if (idBefore is not null && !Equals(Ginkgo.Data.FileIdProviders.Default?.GetFileId(jpg, false), idBefore)) Fail("turning a picture made it a different file");
+            // turning is the same every time, so a favourite and its twin still match after both are turned
+            string twin = Path.Combine(dir, "twin.jpg");
+            Save(new JpegBitmapEncoder { QualityLevel = 90 }, Pic(64, 32), twin);
+            string twin2 = Path.Combine(dir, "twin2.jpg");
+            File.Copy(twin, twin2);
+            FileOps.Rotate(twin, clockwise: true); FileOps.Rotate(twin2, clockwise: true);
+            if (!File.ReadAllBytes(twin).AsSpan().SequenceEqual(File.ReadAllBytes(twin2))) Fail("two copies turned the same way came out different");
+            if (Directory.GetFiles(dir, "*.ginkgo-was").Length > 0) Fail("turning left its spare copy behind");
             if (Size(jpg) != (32, 64)) Fail($"turning a JPEG gave {Size(jpg)}");
             if (Size(png) != (24, 40)) Fail($"turning a PNG gave {Size(png)}");
             string sub = Path.Combine(dir, "Sub");

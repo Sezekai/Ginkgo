@@ -33,7 +33,7 @@ public partial class App : Application
             // the build's start-up check: open, run for a while, close (any error on the way fails the build)
             w.ContentRendered += async (_, _) => { await w.SmokeShots(); await System.Threading.Tasks.Task.Delay(8000); w.Close(); };
         }
-        w.Show();
+        using (UiWatch.Step("showing the window: laying it out and drawing it the first time")) w.Show();
     }
 
     // ---- one Ginkgo at a time: starting it again brings the open one forward ----

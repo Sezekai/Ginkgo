@@ -17,6 +17,8 @@ public static class UiWatch
     private static readonly Stopwatch Since = Stopwatch.StartNew();
     private static readonly ConcurrentQueue<string> Lines = new();
     private static volatile string _step = "idle";
+    private static volatile string? _job;
+    private static string Now => _step == "idle" && _job is { } j ? "job " + j : _step;
     private static string _worstStep = "";
     private static Dispatcher? _ui;
     private static int _started;
@@ -26,6 +28,20 @@ public static class UiWatch
     {
         if (Interlocked.Exchange(ref _started, 1) == 1) return;
         _ui = ui;
+        // what each piece of queued work on the window's thread is (shown when the window stops answering outside a named step)
+        try
+        {
+            var field = typeof(DispatcherOperation).GetField("_method", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            ui.Hooks.OperationStarted += (_, e) =>
+            {
+                string what = e.Operation.Priority.ToString();
+                try { if (field?.GetValue(e.Operation) is Delegate d) what = $"{d.Method.DeclaringType?.Name}.{d.Method.Name} ({e.Operation.Priority})"; } catch { }
+                _job = what;
+            };
+            ui.Hooks.OperationCompleted += (_, _) => _job = null;
+            ui.Hooks.OperationAborted += (_, _) => _job = null;
+        }
+        catch { }
         try
         {
             // the log keeps the last few runs only
@@ -78,8 +94,8 @@ public static class UiWatch
             ui.BeginInvoke(DispatcherPriority.Input, () => answered.Set());
             if (answered.Wait(250)) continue;
             // blocked: note what was going on, and how long it lasted
-            var seen = new HashSet<string> { _step };
-            while (!answered.Wait(50)) { seen.Add(_step); if (ui.HasShutdownStarted) return; }
+            var seen = new HashSet<string> { Now };
+            while (!answered.Wait(50)) { seen.Add(Now); if (ui.HasShutdownStarted) return; }
             double ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             double gcMs = (GC.GetTotalPauseDuration() - gc0).TotalMilliseconds;
             Note($"WINDOW NOT ANSWERING {ms:F0} ms during: {string.Join(", ", seen)}  (memory clean-up paused everything for {gcMs:F0} ms; full clean-ups {GC.CollectionCount(2) - g2}; memory in use {GC.GetTotalMemory(false) / 1048576:N0} MB)");

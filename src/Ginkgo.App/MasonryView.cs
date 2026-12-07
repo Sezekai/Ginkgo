@@ -337,6 +337,25 @@ public sealed class MasonryView : FrameworkElement
         finally { InRelayout = false; }
     }
 
+    /// <summary>A tile's new shape (a picture that was turned), laid out again in place with the top tile on screen kept where it is.</summary>
+    public void SetAspect(int index, float aspect)
+    {
+        if (index < 0 || index >= _items.Length || Math.Abs(_items[index].Aspect - aspect) < 0.001f) { InvalidateVisual(); return; }
+        int anchor = -1; double from = 0;
+        if (_layout is { } l)
+            foreach (int i in _visible.OrderBy(i => l.Y[i])) if (i < _items.Length && !_items[i].Hidden) { anchor = i; from = l.Y[i] - _offset; break; }
+        _items[index] = _items[index] with { Aspect = aspect };
+        InRelayout = true;
+        try
+        {
+            RelayoutCore();
+            if (anchor >= 0 && _layout is { } nl && anchor < nl.Count) _offset = Math.Clamp(nl.Y[anchor] - from, 0, MaxOffset);
+            _target = _offset;
+        }
+        finally { InRelayout = false; }
+        InvalidateVisual(); ScrollChanged?.Invoke();
+    }
+
     /// <summary>Is this tile left out (taking no space)?</summary>
     public bool IsHidden(int i) => i >= 0 && i < _items.Length && _items[i].Hidden;
 
