@@ -165,6 +165,9 @@ public sealed class AppSettings
     public bool SlideGifsToEnd { get; set; } = true;
 
     // Browse
+    /// <summary>Look for a newer build on the Releases page when Ginkgo starts.</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     // ---- the phone app ----
     /// <summary>Let the Ginkgo phone app connect over the home WiFi (off until switched on).</summary>
     public bool PhoneServerOn { get; set; }

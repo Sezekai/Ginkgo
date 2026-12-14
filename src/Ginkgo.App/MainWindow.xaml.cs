@@ -113,6 +113,7 @@ public partial class MainWindow : Window
         InitVideo();
         InitFavourites();
         InitPhone();
+        InitUpdates();
         SourceInitialized += (_, _) => FavouritesService.Owner = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         InitLibraryTools();
         InitViews();

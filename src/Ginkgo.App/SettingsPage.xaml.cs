@@ -30,6 +30,7 @@ public partial class SettingsPage : UserControl
         BuildSets();
         BuildView();
         BuildPhone();
+        BuildVersion();
         BuildResets();
         Reg(CacheBox, nameof(AppSettings.CacheProfile));
         Reg(LookBox, nameof(AppSettings.LookAheadWindows));

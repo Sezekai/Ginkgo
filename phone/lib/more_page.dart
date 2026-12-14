@@ -8,8 +8,8 @@ import 'ops.dart';
 import 'pc.dart';
 import 'prefs.dart';
 import 'theme.dart';
+import 'update.dart';
 
-const appVersion = String.fromEnvironment('GINKGO_VERSION', defaultValue: 'dev');
 
 /// The connection, downloads, what's kept on the phone, and the viewer's settings.
 class MorePage extends StatelessWidget {
@@ -20,7 +20,7 @@ class MorePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('More')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([Pc.I, Downloads.I, Cache.I, Prefs.I]),
+        listenable: Listenable.merge([Pc.I, Downloads.I, Cache.I, Prefs.I, Updates.I]),
         builder: (context, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           _head('PC'),
           ListTile(
@@ -103,8 +103,27 @@ class MorePage extends StatelessWidget {
             subtitle: Text('${Prefs.I.slideSeconds.toStringAsFixed(Prefs.I.slideSeconds % 1 == 0 ? 0 : 1)} seconds a picture (videos play to the end)'),
           ),
           Slider(min: 1, max: 30, divisions: 58, value: Prefs.I.slideSeconds.clamp(1, 30), onChanged: (v) => Prefs.I.slideSeconds = v),
-          _head('About'),
-          ListTile(title: const Text('Ginkgo for Android'), subtitle: Text('Version $appVersion')),
+          _head('Version'),
+          ListTile(
+            title: Text('Ginkgo for Android ${appVersion == 'dev' ? '(a build made outside GitHub)' : appVersion}'),
+            subtitle: Text(Updates.I.checking
+                ? 'Looking for updates…'
+                : Updates.I.newer != null
+                    ? 'A newer build is out: ${Updates.I.newer}'
+                    : Updates.I.lastOk == false
+                        ? 'Couldn\'t reach GitHub just now.'
+                        : Updates.I.lastOk == true
+                            ? 'This is the newest build.'
+                            : ''),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(spacing: 8, children: [
+              if (Updates.I.newer != null) FilledButton.icon(onPressed: Updates.I.openDownloadPage, icon: const Icon(Icons.system_update), label: Text('Download ${Updates.I.newer}')),
+              OutlinedButton(onPressed: Updates.I.checking ? null : Updates.I.check, child: const Text('Check for updates')),
+            ]),
+          ),
+          const SizedBox(height: 8),
         ]),
       ),
     );

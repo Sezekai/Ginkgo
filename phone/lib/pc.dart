@@ -256,6 +256,12 @@ class Native {
     }
   }
 
+  static Future<void> openUrl(String url) async {
+    try {
+      await channel.invokeMethod<bool>('openUrl', {'url': url});
+    } catch (_) {}
+  }
+
   /// Copies a finished download into the phone's Downloads (Download/Ginkgo). Returns where it went.
   static Future<String> saveToDownloads(String path, String name, String mime) async {
     if (!Platform.isAndroid) return path;

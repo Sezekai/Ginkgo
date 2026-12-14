@@ -23,6 +23,13 @@ class MainActivity : FlutterActivity() {
                     val name = try { Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) } catch (e: Exception) { null }
                     result.success(if (name.isNullOrBlank()) "${Build.MANUFACTURER} ${Build.MODEL}".trim() else name)
                 }
+                // a web page in the phone's browser (the download page for a new build)
+                "openUrl" -> {
+                    try {
+                        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(call.argument<String>("url"))))
+                        result.success(true)
+                    } catch (e: Exception) { result.error("open", e.message ?: "No browser to open it", null) }
+                }
                 // a finished download, copied into Download/Ginkgo (no permission needed on Android 10 and later)
                 "saveToDownloads" -> {
                     val path = call.argument<String>("path")!!

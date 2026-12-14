@@ -4,6 +4,7 @@ import 'package:ginkgo/images.dart';
 import 'package:ginkgo/lists.dart';
 import 'package:ginkgo/main.dart';
 import 'package:ginkgo/models.dart';
+import 'package:ginkgo/update.dart';
 
 Item item(int id, {int w = 100, int h = 100}) => Item({'id': id, 'w': w, 'h': h, 'k': 0, 'l': 0, 'n': 'f$id.jpg', 'f': 'A', 's': 1000});
 
@@ -54,5 +55,13 @@ void main() {
     expect(tierFor(200), Variant.s);
     expect(tierFor(400), Variant.f);
     expect(tierFor(900), Variant.l);
+  });
+
+  test('a newer build is told apart from this one', () {
+    expect(Updates.isNewer('1.0.40', '1.0.39'), isTrue);
+    expect(Updates.isNewer('1.0.39', '1.0.39'), isFalse);
+    expect(Updates.isNewer('1.0.100', '1.0.99'), isTrue);
+    expect(Updates.isNewer('1.0.38', '1.0.39'), isFalse);
+    expect(Updates.isNewer('2.0.1', 'dev'), isFalse);
   });
 }

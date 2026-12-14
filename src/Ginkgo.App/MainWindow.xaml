@@ -59,6 +59,8 @@
                 <ProgressBar x:Name="IdBar" DockPanel.Dock="Right" Width="120" Minimum="0" Maximum="1" Margin="12,0,0,0" Visibility="Collapsed" VerticalAlignment="Center"/>
                 <ProgressBar x:Name="DetailsBar" DockPanel.Dock="Right" Width="120" Minimum="0" Maximum="1" Margin="12,0,0,0" Visibility="Collapsed" VerticalAlignment="Center" ToolTip="Reading photo dates or looking for copies of the same file"/>
                 <ProgressBar x:Name="FavBar" DockPanel.Dock="Right" Width="120" Minimum="0" Maximum="1" Margin="12,0,0,0" Visibility="Collapsed" VerticalAlignment="Center" ToolTip="Favourites: checking or copying"/>
+                <Button x:Name="NewBuildBtn" DockPanel.Dock="Right" Margin="12,0,0,0" Padding="10,1" Visibility="Collapsed" Cursor="Hand"
+                        Click="OnUpdateClick" ToolTip="Opens the download page for the new build (you install it yourself)"/>
                 <TextBlock x:Name="StatusText" Foreground="{DynamicResource Dim}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
             </DockPanel>
         </Border>

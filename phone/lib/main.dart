@@ -12,6 +12,7 @@ import 'pc.dart';
 import 'prefs.dart';
 import 'section_page.dart';
 import 'theme.dart';
+import 'update.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -106,10 +107,26 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => Pc.I.poll());
     Pc.I.addListener(_changed);
+    Updates.I.addListener(_updateFound);
+    Future<void>.delayed(const Duration(seconds: 4), Updates.I.check);
   }
 
   void _changed() {
     if (mounted) setState(() {});
+  }
+
+  String? _told;
+  void _updateFound() {
+    final v = Updates.I.newer;
+    if (mounted) setState(() {});
+    if (v == null || v == _told || !mounted) return;
+    _told = v;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+      content: Text('Ginkgo $v is out (you have $appVersion).'),
+      behavior: SnackBarBehavior.floating,
+      duration: const Duration(seconds: 10),
+      action: SnackBarAction(label: 'Update', onPressed: Updates.I.openDownloadPage),
+    ));
   }
 
   @override
@@ -122,6 +139,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   void dispose() {
     _poll?.cancel();
     Pc.I.removeListener(_changed);
+    Updates.I.removeListener(_updateFound);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -168,7 +186,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               const NavigationDestination(icon: Icon(Icons.folder_outlined), selectedIcon: Icon(Icons.folder), label: 'Browse'),
               const NavigationDestination(icon: Icon(Icons.star_outline), selectedIcon: Icon(Icons.star), label: 'Favourites'),
               NavigationDestination(
-                icon: Badge(isLabelVisible: Downloads.I.activeCount > 0, label: Text('${Downloads.I.activeCount}'), child: const Icon(Icons.more_horiz)),
+                icon: Badge(
+                  isLabelVisible: Downloads.I.activeCount > 0 || Updates.I.newer != null,
+                  label: Text(Downloads.I.activeCount > 0 ? '${Downloads.I.activeCount}' : '1'),
+                  child: const Icon(Icons.more_horiz),
+                ),
                 label: 'More',
               ),
             ],

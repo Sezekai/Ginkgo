@@ -159,6 +159,11 @@
 
                 <!-- ========== right ========== -->
                 <StackPanel Grid.Column="2">
+                    <TextBlock Text="Version" Style="{StaticResource Group}"/>
+                    <Border Style="{StaticResource SetRow}">
+                        <StackPanel x:Name="VersionPanel"/>
+                    </Border>
+
                     <TextBlock Text="Phone" Style="{StaticResource Group}"/>
                     <TextBlock Style="{StaticResource GroupNote}"
                                Text="The Ginkgo phone app browses this library over your home WiFi while Ginkgo is open here (or in the tray). Only phones you pair can connect."/>
