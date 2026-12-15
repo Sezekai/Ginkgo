@@ -91,7 +91,11 @@ public partial class MainWindow : IPhoneHost
         if (model is null) return new { version = snap.version, total = 0, items = Array.Empty<object>(), tiles = Array.Empty<object>(), folder = "", parent = "", loading = true };
         string sort = pq.Sort.Length > 0 ? pq.Sort : section == "browse" && pq.Folder.Length > 0 ? "Name" : "FirstSeen";
         bool rev = pq.Reverse ?? false;
-        string key = string.Join('|', snap.version, section, pq.Folder, pq.Search, sort, rev, pq.Levels, pq.Types, pq.Seed);
+        // Home leaves out the folders the phone chose (or the PC's choice when it sent none); NSFW and Very follow the phone's
+        // switches only (the PC's per-folder NSFW / Very choices are for the PC's Home)
+        var homeOff = pq.Off is { } po ? new HashSet<string>(po, StringComparer.OrdinalIgnoreCase) : snap.off;
+        string offKey = pq.Off is null ? "pc" : string.Join('\u0001', pq.Off.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)).GetHashCode().ToString();
+        string key = string.Join('|', snap.version, section, pq.Folder, pq.Search, sort, rev, pq.Levels, pq.Types, pq.Seed, offKey);
 
         var list = await Task.Run(() =>
         {
@@ -104,8 +108,7 @@ public partial class MainWindow : IPhoneHost
             {
                 General = pq.Levels.Contains('g'), Nsfw = pq.Levels.Contains('n'), Very = pq.Levels.Contains('v'),
                 Images = pq.Types.Contains('i'), Gifs = pq.Types.Contains('g'), Videos = pq.Types.Contains('v'),
-                OffFolders = section == "home" ? snap.off : new(StringComparer.OrdinalIgnoreCase),
-                NsfwOff = snap.nsfwOff, VeryOff = snap.veryOff,
+                OffFolders = section == "home" ? homeOff : new(StringComparer.OrdinalIgnoreCase),
                 Search = pq.Search, Sort = sort, Reverse = rev, RandomSeed = pq.Seed, IsFavourite = starred,
                 SetLimit = snap.setLimit, SetsByFirst = snap.byFirst, HideCopies = snap.hide, PlainSets = true,
             };
@@ -152,6 +155,16 @@ public partial class MainWindow : IPhoneHost
             version = snap.version, total = o.Length, offset = pq.Offset, items,
             tiles = pq.Offset == 0 ? list.Tiles : new List<object>(), folder = list.Folder, parent = list.Parent, sort, rev,
         };
+    }
+
+    async Task<object> IPhoneHost.HomeFolders()
+    {
+        var snap = await Dispatcher.InvokeAsync(() => (lib: _libModel, off: _settings.OffFolders.ToList()));
+        if (snap.lib is null) return new { folders = Array.Empty<object>(), pcOff = snap.off };
+        var stats = await Task.Run(() => snap.lib.FolderStats(new ViewQuery { General = true, Nsfw = true, Very = true }));
+        var folders = stats.Where(kv => kv.Key.Length > 0).OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                           .Select(kv => (object)new { path = kv.Key, own = kv.Value.Own }).ToList();
+        return new { folders, pcOff = snap.off };
     }
 
     private static object Item(LibraryModel m, int r, Func<long, bool> starred) => new

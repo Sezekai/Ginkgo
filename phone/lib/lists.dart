@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'cache.dart';
 import 'models.dart';
 import 'pc.dart';
+import 'prefs.dart';
 
 /// What a section shows: the switches, order and search sent to the PC.
 class ListQuery {
@@ -23,6 +24,21 @@ class ListQuery {
         types: types ?? this.types,
         seed: seed ?? this.seed,
       );
+
+  /// What's sent to the PC (Home's folder choice goes with it).
+  Map<String, dynamic> body(int offset, int limit) => {
+        'section': section,
+        'folder': folder,
+        'search': search,
+        'sort': sort,
+        'rev': ?reverse,
+        'levels': levels,
+        'types': types,
+        'seed': seed,
+        'offset': offset,
+        'limit': limit,
+        if (section == 'home' && Prefs.I.homeOff != null) 'off': Prefs.I.homeOff,
+      };
 
   String path(int offset, int limit) {
     final q = {
@@ -69,7 +85,7 @@ class ListController extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final m = await Pc.I.getJson(query.path(0, page), timeout: const Duration(seconds: 60));
+      final m = await Pc.I.postJson('/api/list', query.body(0, page), timeout: const Duration(seconds: 60));
       if (gen != _gen) return;
       items
         ..clear()
@@ -106,7 +122,7 @@ class ListController extends ChangeNotifier {
     loading = true;
     notifyListeners();
     try {
-      final m = await Pc.I.getJson(query.path(items.length, page), timeout: const Duration(seconds: 60));
+      final m = await Pc.I.postJson('/api/list', query.body(items.length, page), timeout: const Duration(seconds: 60));
       if (gen != _gen) return;
       final v = (m['version'] as num?)?.toInt() ?? 0;
       if (v != _version) {

@@ -26,6 +26,9 @@ Future<void> main() async {
   runApp(const GinkgoApp());
 }
 
+/// Whether the top and bottom bars are showing (they slide away while scrolling down).
+final barsShown = ValueNotifier<bool>(true);
+
 /// The files picked across the sections (long-press, then tap), as Ctrl+click picks them on the PC.
 class Selection extends ChangeNotifier {
   Selection._();
@@ -77,14 +80,36 @@ class Selection extends ChangeNotifier {
   }
 }
 
-class GinkgoApp extends StatelessWidget {
+class GinkgoApp extends StatefulWidget {
   const GinkgoApp({super.key});
+  @override
+  State<GinkgoApp> createState() => _GinkgoAppState();
+}
+
+class _GinkgoAppState extends State<GinkgoApp> {
+  String _look = '';
+  String get _now => '${Prefs.I.theme}|${Prefs.I.accent}|${Prefs.I.textScale}|${Prefs.I.compactBars}|${Prefs.I.navLabels}';
+
+  @override
+  void initState() {
+    super.initState();
+    _look = _now;
+    // the app's look is made again only when an Appearance setting changed (not for every setting)
+    Prefs.I.addListener(() {
+      if (_now != _look && mounted) setState(() => _look = _now);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Ginkgo',
       debugShowCheckedModeBanner: false,
       theme: ginkgoTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(Prefs.I.textScale)),
+        child: child!,
+      ),
       home: const Shell(),
     );
   }
@@ -171,14 +196,20 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       child: Scaffold(
         body: IndexedStack(index: _tab, children: pages),
         bottomNavigationBar: ListenableBuilder(
-          listenable: Downloads.I,
-          builder: (_, _) => NavigationBar(
+          listenable: Listenable.merge([Downloads.I, barsShown]),
+          builder: (_, _) => AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            child: SizedBox(
+              height: barsShown.value || _tab == 3 ? null : 0,
+              child: NavigationBar(
             selectedIndex: _tab,
             onDestinationSelected: (i) {
               if (i == _tab && i < 3) {
                 _keys[i].currentState?.toTop();
                 return;
               }
+              barsShown.value = true;
               setState(() => _tab = i);
             },
             destinations: [
@@ -194,6 +225,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 label: 'More',
               ),
             ],
+          ),
+            ),
           ),
         ),
       ),

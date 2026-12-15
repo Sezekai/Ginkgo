@@ -43,9 +43,11 @@ class Tile {
         videos = (m['videos'] as num).toInt(),
         size = (m['size'] as num).toInt(),
         sub = (m['sub'] as num).toInt(),
-        cover = (m['cover'] as num).toInt();
+        cover = (m['cover'] as num).toInt(),
+        cw = (m['cw'] as num?)?.toInt() ?? 0,
+        ch = (m['ch'] as num?)?.toInt() ?? 0;
   final String path, name;
-  final int images, gifs, videos, size, sub, cover;
+  final int images, gifs, videos, size, sub, cover, cw, ch;
   int get files => images + gifs + videos;
 }
 

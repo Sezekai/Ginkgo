@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'appearance_page.dart';
 import 'cache.dart';
 import 'connect.dart';
 import 'downloads.dart';
@@ -44,6 +45,14 @@ class MorePage extends StatelessWidget {
             onTap: () async {
               if (await confirm(context, 'Forget ${Pc.I.pcName}?', 'The phone has to pair again to connect. What\'s saved on the phone stays.', 'Forget')) Pc.I.forget();
             },
+          ),
+          _head('Look'),
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('Appearance'),
+            subtitle: const Text('Colours, the grid, the bars and the viewer (the phone\'s own)'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearancePage())),
           ),
           _head('Downloads'),
           ..._downloads(context),

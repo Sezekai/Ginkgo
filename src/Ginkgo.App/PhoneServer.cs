@@ -20,6 +20,8 @@ public interface IPhoneHost
     AppSettings Settings { get; }
     void SaveSettingsSoon();
     Task<object> List(PhoneQuery q);
+    /// <summary>Home's folders with how many files each has (for the phone's folder chooser), and the PC's own choice.</summary>
+    Task<object> HomeFolders();
     /// <summary>A thumbnail (WebP): tier m (112 px), s (192), f (320) or l (up to 1280; f when there is none).</summary>
     byte[]? Thumb(long id, char tier);
     /// <summary>The file behind an id (from the index only, so the phone can't ask for any other file).</summary>
@@ -40,6 +42,8 @@ public sealed class PhoneQuery
     public string Section = "home", Folder = "", Search = "", Sort = "", Levels = "gnv", Types = "igv";
     public bool? Reverse;
     public int Seed = 1, Offset, Limit = 300;
+    /// <summary>Home: the folders the phone leaves out (its own choice; null = the PC's).</summary>
+    public List<string>? Off;
 }
 
 public sealed class PhoneOp
@@ -280,6 +284,20 @@ public sealed class PhoneServer
             return Results.Json(await _host.List(q));
         });
 
+        // the same list, asked with a body (Home's folder choice can be long)
+        app.MapPost("/api/list", async (HttpContext c) =>
+        {
+            var b = await JsonSerializer.DeserializeAsync<ListBody>(c.Request.Body, JsonOpts) ?? new();
+            var q = new PhoneQuery
+            {
+                Section = string.IsNullOrEmpty(b.Section) ? "home" : b.Section.ToLowerInvariant(), Folder = b.Folder ?? "", Search = b.Search ?? "", Sort = b.Sort ?? "",
+                Levels = string.IsNullOrEmpty(b.Levels) ? "gnv" : b.Levels, Types = string.IsNullOrEmpty(b.Types) ? "igv" : b.Types,
+                Reverse = b.Rev, Seed = b.Seed == 0 ? 1 : b.Seed, Offset = Math.Max(0, b.Offset), Limit = Math.Clamp(b.Limit <= 0 ? 300 : b.Limit, 1, 2000), Off = b.Off,
+            };
+            return Results.Json(await _host.List(q));
+        });
+        app.MapGet("/api/homefolders", async () => Results.Json(await _host.HomeFolders()));
+
         app.MapGet("/api/thumb/{id:long}", (long id, HttpContext c) =>
         {
             char tier = c.Request.Query["t"].ToString() is { Length: > 0 } t ? t[0] : 'f';
@@ -343,6 +361,12 @@ public sealed class PhoneServer
         app.MapGet("/api/status", () => Results.Json(_host.Status()));
     }
 
+    private sealed class ListBody
+    {
+        public string? Section { get; set; } public string? Folder { get; set; } public string? Search { get; set; } public string? Sort { get; set; }
+        public string? Levels { get; set; } public string? Types { get; set; } public bool? Rev { get; set; }
+        public int Seed { get; set; } public int Offset { get; set; } public int Limit { get; set; } public List<string>? Off { get; set; }
+    }
     private sealed class FavBody { public long[] Ids { get; set; } = Array.Empty<long>(); public bool On { get; set; } }
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
