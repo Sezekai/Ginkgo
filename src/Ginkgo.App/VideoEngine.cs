@@ -589,7 +589,7 @@ public sealed class VideoEngine : IDisposable
 /// </summary>
 public sealed class VideoPositions
 {
-    private readonly string _path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "video-positions.json");
+    private readonly string _path = System.IO.Path.Combine(AppPaths.Data, "video-positions.json");
     private Dictionary<long, double> _pos = new();
     private HashSet<long> _watched = new();
     private bool _dirty;

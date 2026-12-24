@@ -9,6 +9,7 @@ import 'ops.dart';
 import 'pc.dart';
 import 'prefs.dart';
 import 'theme.dart';
+import 'core/app_updater.dart';
 import 'update.dart';
 
 
@@ -21,7 +22,7 @@ class MorePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('More')),
       body: ListenableBuilder(
-        listenable: Listenable.merge([Pc.I, Downloads.I, Cache.I, Prefs.I, Updates.I]),
+        listenable: Listenable.merge([Pc.I, Downloads.I, Cache.I, Prefs.I, AppUpdater.I]),
         builder: (context, _) => ListView(padding: const EdgeInsets.only(bottom: 24), children: [
           _head('PC'),
           ListTile(
@@ -115,21 +116,26 @@ class MorePage extends StatelessWidget {
           _head('Version'),
           ListTile(
             title: Text('Ginkgo for Android ${appVersion == 'dev' ? '(a build made outside GitHub)' : appVersion}'),
-            subtitle: Text(Updates.I.checking
+            subtitle: Text(AppUpdater.I.checking
                 ? 'Looking for updates…'
-                : Updates.I.newer != null
-                    ? 'A newer build is out: ${Updates.I.newer}'
-                    : Updates.I.lastOk == false
+                : AppUpdater.I.available
+                    ? 'A newer version is out: ${AppUpdater.I.latest!.version}'
+                    : AppUpdater.I.checkError != null
                         ? 'Couldn\'t reach GitHub just now.'
-                        : Updates.I.lastOk == true
-                            ? 'This is the newest build.'
+                        : AppUpdater.I.checkedAt != null
+                            ? 'This is the newest version.'
                             : ''),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Wrap(spacing: 8, children: [
-              if (Updates.I.newer != null) FilledButton.icon(onPressed: Updates.I.openDownloadPage, icon: const Icon(Icons.system_update), label: Text('Download ${Updates.I.newer}')),
-              OutlinedButton(onPressed: Updates.I.checking ? null : Updates.I.check, child: const Text('Check for updates')),
+              if (AppUpdater.I.available)
+                FilledButton.icon(
+                  onPressed: () => startUpdate(context),
+                  icon: const Icon(Icons.system_update),
+                  label: Text(AppUpdater.I.ready ? 'Install ${AppUpdater.I.latest!.version}' : AppUpdater.I.busy ? 'Show the download' : 'Update to ${AppUpdater.I.latest!.version}'),
+                ),
+              OutlinedButton(onPressed: AppUpdater.I.checking ? null : () => AppUpdater.I.check(), child: const Text('Check for updates')),
             ]),
           ),
           const SizedBox(height: 8),

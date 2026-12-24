@@ -12,7 +12,7 @@ public partial class MainWindow
     private string _gpuFallback = "";
     public int GpuDeviceResets { get; private set; }
 
-    private static string GpuMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "gpu-running");
+    private static string GpuMarker => System.IO.Path.Combine(AppPaths.Data, "gpu-running");
 
     public GpuCheck? Gpu => _gpu;
     public bool GpuChecking => _gpuChecking;

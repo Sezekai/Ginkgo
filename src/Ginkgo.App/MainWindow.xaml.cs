@@ -180,6 +180,7 @@ public partial class MainWindow : Window
         Closing += (_, _) =>
         {
             _settings.BarHidden = _barManual;
+            InstallOnQuit();
             KeepHomeForNextTime();
             try { Task.Run(() => _phone.StopAsync()).Wait(1500); } catch { }
             CleanGpuExit();

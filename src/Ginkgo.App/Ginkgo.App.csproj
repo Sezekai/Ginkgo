@@ -29,6 +29,7 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Ginkgo.Updates\Ginkgo.Updates.csproj" />
     <ProjectReference Include="..\Ginkgo.Core\Ginkgo.Core.csproj" />
     <ProjectReference Include="..\Ginkgo.Data\Ginkgo.Data.csproj" />
   </ItemGroup>

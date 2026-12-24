@@ -13,7 +13,7 @@ public sealed class AppSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public string FavRoot => string.IsNullOrWhiteSpace(FavouritesFolder) ? System.IO.Path.Combine(LibraryRoot, "Favourites") : FavouritesFolder;
     /// <summary>The small thumbnails are kept here, on the computer's own (fast) drive: a hard drive manages only a few dozen random lookups a second, which is what a shuffled grid needs.</summary>
-    public string FastCacheDir { get; set; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "fast");
+    public string FastCacheDir { get; set; } = System.IO.Path.Combine(AppPaths.Data, "fast");
     public bool UseFastCache { get; set; }
     /// <summary>Keep the thumbnail files in memory (instant lookups), using free memory and leaving a reserve for other programs.</summary>
     public bool WarmCache { get; set; } = true;
@@ -167,6 +167,8 @@ public sealed class AppSettings
     // Browse
     /// <summary>Look for a newer build on the Releases page when Ginkgo starts.</summary>
     public bool CheckForUpdates { get; set; } = true;
+    /// <summary>The version that ran last time (to say "Updated to X" once after an update).</summary>
+    public string LastVersion { get; set; } = "";
 
     // ---- the phone app ----
     /// <summary>Let the Ginkgo phone app connect over the home WiFi (off until switched on).</summary>
@@ -200,13 +202,10 @@ public sealed class AppSettings
     /// <summary>True once settings have been saved on this computer (false: first run).</summary>
     public static bool Exists => File.Exists(FilePath);
 
-    private static string FilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "settings.json");
+    private static string FilePath => System.IO.Path.Combine(AppPaths.Data, "settings.json");
     /// <summary>Every copy into Favourites is recorded here.</summary>
-    public static string FavouritesLogPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "favourites-log.txt");
-    public static string IndexPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "index.db");
+    public static string FavouritesLogPath => System.IO.Path.Combine(AppPaths.Data, "favourites-log.txt");
+    public static string IndexPath => System.IO.Path.Combine(AppPaths.Data, "index.db");
 
     public static AppSettings Load()
     {

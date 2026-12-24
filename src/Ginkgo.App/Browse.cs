@@ -45,7 +45,7 @@ public sealed class CoverStore
     private bool _dirty;
     private readonly Random _rnd = new();
 
-    private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "covers.json");
+    private static string FilePath => System.IO.Path.Combine(AppPaths.Data, "covers.json");
 
     private CoverStore(Dictionary<string, Cover> covers) { _covers = covers; }
     /// <summary>Clear folder covers: every folder goes back to a random cover.</summary>

@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The updates kit's AppUpdater.cs (app-standards/updates/csharp), unchanged. It's kept in a plain .NET library because it
+       relies on .NET's usual automatic usings (System.IO), which a WPF project leaves out. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>

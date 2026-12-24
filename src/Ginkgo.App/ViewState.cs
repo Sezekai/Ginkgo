@@ -68,7 +68,7 @@ public sealed class ViewState
 /// <summary>The saved searches, in their own file in Ginkgo's data folder (in the order the person put them).</summary>
 public static class SavedSearches
 {
-    private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "saved-searches.json");
+    private static string FilePath => System.IO.Path.Combine(AppPaths.Data, "saved-searches.json");
 
     public static List<ViewState> Load()
     {

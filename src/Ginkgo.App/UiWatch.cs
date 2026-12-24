@@ -13,7 +13,7 @@ namespace Ginkgo.App;
 /// </summary>
 public static class UiWatch
 {
-    private static readonly string LogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "perf.log");
+    private static readonly string LogPath = System.IO.Path.Combine(AppPaths.Data, "perf.log");
     private static readonly Stopwatch Since = Stopwatch.StartNew();
     private static readonly ConcurrentQueue<string> Lines = new();
     private static volatile string _step = "idle";

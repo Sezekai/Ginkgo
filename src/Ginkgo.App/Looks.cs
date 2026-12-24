@@ -223,7 +223,7 @@ public sealed class VideoOutlineLook
 /// </summary>
 public static class LookLibrary
 {
-    private static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "looks.json");
+    private static string FilePath => System.IO.Path.Combine(AppPaths.Data, "looks.json");
     private static Dictionary<string, Dictionary<string, JsonNode?>>? _all;
 
     private static Dictionary<string, Dictionary<string, JsonNode?>> All

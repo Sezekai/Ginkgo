@@ -253,7 +253,7 @@ public static class ThemeKit
 
     // ---- your own themes: one file each in Ginkgo's data folder ----
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Ginkgo", "themes");
+    public static string Folder => System.IO.Path.Combine(AppPaths.Data, "themes");
 
     public static List<AppTheme> LoadOwn()
     {

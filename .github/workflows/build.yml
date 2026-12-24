@@ -44,15 +44,15 @@ jobs:
       - name: Build the APK
         run: |
           flutter build apk --release --target-platform android-arm64 --build-number=${{ github.run_number }} --build-name=1.0.${{ github.run_number }} --dart-define=GINKGO_VERSION=1.0.${{ github.run_number }}
-          cp build/app/outputs/flutter-apk/app-release.apk ../Ginkgo-android.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../Ginkgo-v1.0.${{ github.run_number }}-android.apk
           ls -la ../*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: android
-          path: Ginkgo-android.apk
+          path: Ginkgo-v1.0.${{ github.run_number }}-android.apk
           retention-days: 4
 
-  apk-release:
+  release:
     needs: [build, android]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -60,10 +60,33 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: android
-      - name: Add the phone app to the latest build
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - name: Release v1.0.${{ github.run_number }} (PC and phone)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload latest Ginkgo-android.apk --clobber --repo "$GITHUB_REPOSITORY"
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          v="1.0.${{ github.run_number }}"
+          {
+            echo "## Ginkgo $v (PC and phone)"
+            echo
+            echo "$MSG"
+            echo
+            # the first release with in-app updates: say it's the last one put in by hand
+            if ! gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' | grep -q '^v'; then
+              echo "**This is the last version you need to install by hand.** From now on, press Update in Ginkgo (PC: the status bar or Settings › Version; phone: More › Version), or update it from Tether."
+              echo
+            fi
+            echo "**Install and update:** press Update inside Ginkgo. By hand on the PC: unzip and put the \`Ginkgo\\App\` folder in place of the old \`App\` folder (your settings and index are kept, they're in %LOCALAPPDATA%\\Ginkgo). Phone: open the APK."
+          } > notes.md
+          gh release create "v$v" "Ginkgo-v$v-windows.zip" "Ginkgo-v$v-android.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Ginkgo $v" --notes-file notes.md --latest
+          # the older builds (1.0.149 and before) look at the "latest" pre-release: it points them here
+          cp "Ginkgo-v$v-windows.zip" Ginkgo-win-x64.zip; cp "Ginkgo-v$v-android.apk" Ginkgo-android.apk
+          printf '{"version":"%s","notes":"Updates now install from inside Ginkgo. Install this one by hand once."}' "$v" > version.json
+          gh release delete latest --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+          gh release create latest Ginkgo-win-x64.zip Ginkgo-android.apk version.json --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" --title "For Ginkgo 1.0.149 and older" --notes "Newer releases are at https://github.com/$GITHUB_REPOSITORY/releases/latest (from version 1.0.150 on, Ginkgo updates itself)."
 
   build:
     runs-on: windows-latest
@@ -108,9 +131,16 @@ jobs:
       - name: Publish app
         shell: pwsh
         run: |
-          dotnet publish src/Ginkgo.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version=1.0.${{ github.run_number }} -o publish/Ginkgo
-          New-Item -ItemType Directory -Force publish/Ginkgo/tools | Out-Null
-          Copy-Item tools\ffmpeg.exe, tools\ffprobe.exe, tools\*.dll publish/Ginkgo/tools/
+          $v = "1.0.${{ github.run_number }}"
+          $pkg = "package\Ginkgo\App"
+          dotnet publish src/Ginkgo.App -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=true -p:Version=$v -o $pkg
+          New-Item -ItemType Directory -Force "$pkg\tools" | Out-Null
+          Copy-Item tools\ffmpeg.exe, tools\ffprobe.exe, tools\*.dll "$pkg\tools\"
+          # the updates kit: the swap script and app-info.json beside the program
+          Copy-Item "tools\updates\apply-update.ps1" $pkg
+          $info = [ordered]@{ schema = 1; id = "ginkgo"; name = "Ginkgo"; version = $v; repo = "Sezekai/Ginkgo"; exe = "Ginkgo.exe";
+            quitArg = "--quit"; windowsAsset = "-windows.zip"; androidAsset = "-android.apk"; androidPackage = "com.sezekai.ginkgo"; processNames = @() }
+          [IO.File]::WriteAllText((Join-Path $pkg "app-info.json"), ($info | ConvertTo-Json))
       - name: Start-up check (opens the published app on a small library, runs 15 s, closes)
         shell: pwsh
         run: |
@@ -120,36 +150,38 @@ jobs:
           $data = Join-Path $env:LOCALAPPDATA 'Ginkgo'; New-Item -ItemType Directory -Force $data | Out-Null
           @{ LibraryRoot = $lib; CacheDir = $cache; FolderRulesVersion = 3; MemoryRulesVersion = 1 } | ConvertTo-Json | Set-Content (Join-Path $data 'settings.json')
           $env:GINKGO_SHOTS = Join-Path $env:RUNNER_TEMP 'shots'
-          $p = Start-Process publish/Ginkgo/Ginkgo.exe -ArgumentList '--smoke' -PassThru
+          $p = Start-Process package/Ginkgo/App/Ginkgo.exe -ArgumentList '--smoke' -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "::error::Ginkgo did not close within 2 minutes"; exit 1 }
           $log = Join-Path $data 'crash.log'
           if (Test-Path $log) { Get-Content $log; }
           if ($p.ExitCode -ne 0) { Write-Host "::error::Ginkgo failed to start (exit code $($p.ExitCode))"; exit 1 }
           Write-Host "::notice::Ginkgo started and closed cleanly"
-      - name: Latest build as a download (Releases page)
+      - name: Package (Ginkgo-v<version>-windows.zip holding Ginkgo\App)
+        shell: pwsh
+        run: Compress-Archive -Path "package\Ginkgo" -DestinationPath "Ginkgo-v1.0.${{ github.run_number }}-windows.zip" -Force
+      - name: Test updating from inside the app, and --quit
+        shell: pwsh
+        run: ./tools/updates/test-update.ps1 -Package "package\Ginkgo" -Zip "Ginkgo-v1.0.${{ github.run_number }}-windows.zip" -Version "1.0.${{ github.run_number }}" -Exe "Ginkgo.exe" -Prefix "GINKGO"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Ginkgo-v1.0.${{ github.run_number }}-windows.zip
+          retention-days: 4
+      - name: Pictures of the windows (a separate pre-release, so the download page stays clean)
         if: github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Compress-Archive -Path publish/Ginkgo/* -DestinationPath Ginkgo-win-x64.zip -Force
-          gh release delete latest --yes --cleanup-tag 2>$null
-          $global:LASTEXITCODE = 0
-          # what both apps read to see whether there's a newer build than theirs
-          $ver = "1.0.${{ github.run_number }}"
-          $notes = (git log -1 --format=%s)
-          @{ version = $ver; commit = $env:GITHUB_SHA; built = (Get-Date).ToUniversalTime().ToString('o'); notes = $notes } | ConvertTo-Json | Set-Content -Encoding utf8 version.json
-          gh release create latest Ginkgo-win-x64.zip version.json --prerelease --target $env:GITHUB_SHA --title "Ginkgo $ver" --notes "Ginkgo $ver (PC and phone). Built from $env:GITHUB_SHA"
-          # pictures of the windows from the start-up check (a separate release, so the download page stays clean)
           $shots = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'shots') -Filter *.png -ErrorAction SilentlyContinue
           if ($shots) {
             gh release delete ci-screens --yes --cleanup-tag 2>$null
             $global:LASTEXITCODE = 0
-            gh release create ci-screens $shots.FullName --prerelease --target $env:GITHUB_SHA --title "Build pictures" --notes "Pictures of the windows from the start-up check of $env:GITHUB_SHA"
+            gh release create ci-screens $shots.FullName --prerelease --latest=false --target $env:GITHUB_SHA --title "Build pictures" --notes "Pictures of the windows from the start-up check of $env:GITHUB_SHA"
           }
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
           name: Ginkgo-win-x64
-          path: publish/Ginkgo
+          path: package/Ginkgo
           retention-days: 4
