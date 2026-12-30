@@ -110,8 +110,9 @@ public sealed class UpdateWindow : Window
                 break;
             case "ready":
                 _head.Text = $"Ginkgo {r.Version} is ready to install.";
-                _body.Text = "Ginkgo closes, the new version goes in place of this one, and Ginkgo opens again. Your settings, index and library aren't touched, and if anything goes wrong the old version is put back.";
-                _buttons.Children.Add(Btn("Restart now", () => { Close(); _main.InstallUpdate(restartNow: true); }, true));
+                _body.Text = (_main.UpdateError is { } failed ? $"The install couldn't be started, so Ginkgo stayed open: {failed}\n\n" : "") +
+                    "Ginkgo closes, the new version goes in place of this one, and Ginkgo opens again. Your settings, index and library aren't touched, and if anything goes wrong the old version is put back.";
+                _buttons.Children.Add(Btn(_main.UpdateError is null ? "Restart now" : "Try again", () => { Close(); _main.InstallUpdate(restartNow: true); }, true));
                 _buttons.Children.Add(Btn("When I quit", () => { _main.InstallUpdate(restartNow: false); Close(); }));
                 break;
             default:

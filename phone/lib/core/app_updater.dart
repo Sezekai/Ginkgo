@@ -1,6 +1,6 @@
 // app_updater.dart: updates the app from inside it, on Windows and Android.
 //
-// Shared by Sezekai's Flutter apps (copied from app-standards/updates, kit 1).
+// Shared by Sezekai's Flutter apps (copied from app-standards/updates, kit 1.1).
 // Keep this file the same in every app; anything app-specific goes in the
 // UpdateConfig passed to AppUpdater.setUp.
 //
@@ -87,7 +87,10 @@ class AppUpdater extends ChangeNotifier {
   String? checkError;
   DateTime? checkedAt;
 
-  bool get available => latest != null && newer(latest!.version, cfg.current);
+  /// A newer release that has this device's file. A release can be out before
+  /// one of its files is (an APK whose build had to be run again), and an
+  /// update that can't be downloaded yet isn't offered.
+  bool get available => latest?.asset != null && newer(latest!.version, cfg.current);
 
   // ---- Downloading and installing ----
   UpdatePhase phase = UpdatePhase.idle;
@@ -188,7 +191,11 @@ class AppUpdater extends ChangeNotifier {
       if (res.statusCode != 200) throw HttpException('GitHub replied ${res.statusCode}');
       latest = parseRelease(jsonDecode(text) as Map, Platform.isAndroid ? cfg.androidSuffix : cfg.windowsSuffix);
       checkedAt = DateTime.now();
-      if (available) _log('${cfg.appName} ${latest!.version} is out (this is ${cfg.current}).');
+      if (available) {
+        _log('${cfg.appName} ${latest!.version} is out (this is ${cfg.current}).');
+      } else if (latest!.asset == null && newer(latest!.version, cfg.current)) {
+        _log('${cfg.appName} ${latest!.version} is out, but its ${Platform.isAndroid ? 'Android' : 'Windows'} file isn\'t there yet.');
+      }
     } catch (e) {
       checkError = e is SocketException ? 'No internet connection' : (e is TimeoutException ? 'GitHub didn\'t answer' : '$e');
     } finally {
@@ -490,11 +497,12 @@ class AppUpdater extends ChangeNotifier {
     }
   }
 
-  /// Call once at start-up (Windows). Tidies what an update left behind and
+  /// Call about a minute after start-up (Windows). Tidies what an update left behind and
   /// returns what happened to the last update started from this app (null
-  /// when nothing happened).
+  /// when nothing happened). Leaves .update alone while an update is downloading
+  /// or waiting to be installed: it's tidied next time instead.
   ({bool ok, String message})? finishOnStart() {
-    if (!Platform.isWindows) return null;
+    if (!_windows) return null;
     try {
       for (final e in Directory(appParent).listSync()) {
         final n = p.basename(e.path);
@@ -505,6 +513,7 @@ class AppUpdater extends ChangeNotifier {
           } catch (_) {}
         }
       }
+      if (busy || phase == UpdatePhase.ready) return null;
       final work = Directory(workFolder);
       if (!work.existsSync()) return null;
       final res = File(p.join(workFolder, 'result.json'));

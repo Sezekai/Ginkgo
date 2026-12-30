@@ -20,6 +20,8 @@ public partial class MainWindow
     private readonly HashSet<long> _picked = new();
     private int _pickAnchor = -1;
     private bool _opRunning;
+    /// <summary>Set when Ginkgo is closing to update: the running file command stops after the file it's on.</summary>
+    private volatile bool _opStop;
 
     /// <summary>A file to work on: where it is, its folder in the library ("" when outside it) and its content level.</summary>
     private sealed record OpFile(long Id, string Path, string Folder, ContentLevel Level, bool Video);
@@ -591,7 +593,7 @@ public partial class MainWindow
         {
             await Task.Run(() =>
             {
-                for (int i = 0; i < count; i++) { one(i, () => { }); Interlocked.Increment(ref done); Interlocked.Exchange(ref _opDone, done); }
+                for (int i = 0; i < count && !_opStop; i++) { one(i, () => { }); Interlocked.Increment(ref done); Interlocked.Exchange(ref _opDone, done); }
             });
         }
         finally

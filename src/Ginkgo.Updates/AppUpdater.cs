@@ -1,4 +1,4 @@
-// AppUpdater.cs: updates the app from inside it (Windows, .NET 8+). Kit 1, see updates/UPDATES.md.
+// AppUpdater.cs: updates the app from inside it (Windows, .NET 8+). Kit 1.1, see updates/UPDATES.md.
 //
 // Copy this file into the app unchanged; everything app-specific goes in UpdateConfig. No packages needed.
 //
@@ -21,6 +21,7 @@ namespace Sezekai.Updates;
 public sealed record UpdateConfig(string AppName, string Repo, string Current, Action<string>? Log = null,
     string WindowsSuffix = "-windows.zip", string? Api = null);
 
+/// <summary>Newer: newer than this copy, and its Windows file is there to download.</summary>
 public sealed record Release(string Version, string Page, string Notes, string Asset, string Url, long Size, string? Sha256, bool Newer);
 
 public sealed class UpdateException(string message) : Exception(message);
@@ -31,6 +32,9 @@ public sealed class AppUpdater(UpdateConfig cfg)
     { Timeout = Timeout.InfiniteTimeSpan };
 
     public string? ReadyVersion { get; private set; }
+
+    /// <summary>Downloading, checking or unpacking.</summary>
+    public bool Busy { get; private set; }
 
     // Progress of the current download, for the progress display (bar, %, speed, elapsed, time left).
     public long Received { get; private set; }
@@ -105,8 +109,9 @@ public sealed class AppUpdater(UpdateConfig cfg)
         var rel = new Release(version, S(r, "html_url"), S(r, "body").Trim(),
             asset is { } a1 ? S(a1, "name") : "", asset is { } a2 ? S(a2, "browser_download_url") : "",
             asset is { } a3 && a3.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var n) ? n : 0,
-            digest.StartsWith("sha256:") ? digest[7..].ToLowerInvariant() : null, IsNewer(version, cfg.Current));
+            digest.StartsWith("sha256:") ? digest[7..].ToLowerInvariant() : null, asset != null && IsNewer(version, cfg.Current));
         Log($"Newest {cfg.AppName}: {rel.Version} (this is {cfg.Current}).");
+        if (asset == null && IsNewer(version, cfg.Current)) Log($"{cfg.AppName} {rel.Version} is out, but its Windows file isn't there yet.");
         return rel;
     }
 
@@ -115,6 +120,8 @@ public sealed class AppUpdater(UpdateConfig cfg)
     {
         if (CantUpdate() is { } why) throw new UpdateException(why);
         if (r.Url.Length == 0) throw new UpdateException($"Release {r.Version} has no Windows download.");
+        Busy = true;
+        ReadyVersion = null;
         try
         {
             if (Directory.Exists(Work)) Directory.Delete(Work, true); // the app's own working folder from an earlier try
@@ -171,6 +178,7 @@ public sealed class AppUpdater(UpdateConfig cfg)
         }
         catch (OperationCanceledException) { try { Directory.Delete(Work, true); } catch { } throw; }
         catch (Exception ex) { throw new UpdateException($"The update couldn't be downloaded: {ex.Message}. Nothing was changed."); }
+        finally { Busy = false; }
     }
 
     static void Unpack(string zip, string version)
@@ -220,7 +228,8 @@ public sealed class AppUpdater(UpdateConfig cfg)
     }
 
     /// <summary>About a minute after start-up: removes App.old / App.failed and .update (keeping update.log), and
-    /// returns what happened to the last update started from here, or null.</summary>
+    /// returns what happened to the last update started from here, or null. Leaves .update alone while an update is
+    /// downloading or waiting to be installed: it's tidied next time instead.</summary>
     public (bool Ok, string Message)? FinishOnStart()
     {
         try
@@ -233,7 +242,7 @@ public sealed class AppUpdater(UpdateConfig cfg)
                 if (n == app + ".failed" || n.StartsWith(app + ".old", StringComparison.OrdinalIgnoreCase))
                     try { Directory.Delete(d, true); } catch { } // old program files, kept until now in case they were needed
             }
-            if (!Directory.Exists(Work)) return null;
+            if (Busy || ReadyVersion != null || !Directory.Exists(Work)) return null;
             (bool, string)? outcome = null;
             var res = Path.Combine(Work, "result.json");
             if (File.Exists(res))

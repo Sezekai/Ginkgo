@@ -147,29 +147,46 @@ public partial class MainWindow
 
     public void StopUpdate() => _updCts?.Cancel();
 
-    /// <summary>Restart now: the swap starts and Ginkgo closes the normal way (everything saved), then opens again. Or: when Ginkgo
-    /// is quit later.</summary>
-    public void InstallUpdate(bool restartNow)
+    /// <summary>Restart now: the install is started first. Only once it has started does Ginkgo stop its running file command
+    /// (between files) and close the normal way (everything saved), then the new version opens. If the install can't start, the
+    /// error is shown and Ginkgo, its jobs and the downloaded update stay as they were, ready to try again. "When I quit": the
+    /// install starts as Ginkgo closes.</summary>
+    public async void InstallUpdate(bool restartNow)
     {
         if (UpdateState != "ready") return;
-        if (restartNow && _opRunning)
-        {
-            MessageBox.Show(this, "A file command is still running. Ginkgo restarts to update once you press Restart now again after it has finished.", "Ginkgo update");
-            return;
-        }
         if (!restartNow) { _installOnQuit = true; ShowUpdateChip(); StatusText.Text = $"Ginkgo {LatestRelease?.Version} goes in when you quit."; return; }
         try { Updater.Install(restart: true); }
-        catch (Exception ex) { UpdateError = ex.Message; UpdateState = ""; ShowUpdateChip(); MessageBox.Show(this, ex.Message, "Ginkgo update"); return; }
+        catch (Exception ex)
+        {
+            UpdateError = ex.Message;          // UpdateState stays "ready": the same download can be tried again
+            ShowUpdateChip();
+            UiWatch.Note("update: couldn't start the install: " + ex.Message);
+            MessageBox.Show(this, $"The update couldn't be started, so Ginkgo is staying open.\n\n{ex.Message}\n\nThe update is still downloaded: press Restart now to try again.", "Ginkgo update");
+            OpenUpdateWindow();
+            return;
+        }
         _installOnQuit = false;
+        if (_opRunning)
+        {
+            StatusText.Text = "Updating: stopping the file command after the file it's on…";
+            _opStop = true;
+            while (_opRunning) await Task.Delay(100);
+        }
         App.QuitProperly();
     }
 
-    /// <summary>On closing: an update kept for "When I quit" goes in now (Ginkgo isn't started again).</summary>
+    /// <summary>On closing: an update kept for "When I quit" goes in now (Ginkgo isn't started again). An error is written to
+    /// the log (crash.log, as an error Ginkgo carried on past).</summary>
     private void InstallOnQuit()
     {
         if (!_installOnQuit || UpdateState != "ready") return;
         _installOnQuit = false;
-        try { Updater.Install(restart: false); } catch { }
+        try { Updater.Install(restart: false); }
+        catch (Exception ex)
+        {
+            UiWatch.Note("update: couldn't start the install on quitting: " + ex.Message);
+            App.LogError("installing the update when Ginkgo quit", ex);
+        }
     }
 
     public static void OpenPage(string url)
